@@ -1,0 +1,8 @@
+*.d
+*.o
+*.su
+*.cyclo
+*.eld
+*.elf
+*.map
+*.list
