@@ -52,7 +52,7 @@ static uint8_t obdSpeedRequest[8] = {0x02U, 0x01U, 0x0DU, 0U, 0U, 0U, 0U, 0U};
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_CAN2_Init(void);
-static void MX_USART3_Init(void);
+static void MX_UART4_Init(void);
 /* USER CODE BEGIN PFP */
 static void CAN_Filter_Init(void);
 static void UART_Write(const char *text);
@@ -96,12 +96,12 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_CAN2_Init();
-  MX_USART3_Init();
+  MX_UART4_Init();
   /* USER CODE BEGIN 2 */
   CAN_Filter_Init();
   if (HAL_CAN_Start(&hcan2) != HAL_OK)
   {
-    Error_Handler();
+	  Error_Handler();
   }
 
   UART_Write("OBD speed reader ready\r\n");
@@ -120,9 +120,9 @@ int main(void)
     /* USER CODE BEGIN 3 */
     uint32_t now = HAL_GetTick();
 
-    while ((USART3->SR & USART_SR_RXNE) != 0U)
+    while ((UART4->SR & USART_SR_RXNE) != 0U)
     {
-      (void)USART3->DR;
+      (void)UART4->DR;
     }
 
     if (OBD_ProcessReceivedFrames() != 0U)
@@ -132,16 +132,16 @@ int main(void)
 
     if ((requestPending != 0U) && ((now - requestTick) >= 1000U))
     {
-      UART_Write("OBD response timeout\r\n");
-      requestPending = 0U;
+		UART_Write("OBD response timeout\r\n");
+		requestPending = 0U;
     }
 
     if (((now - lastRequestTick) >= 1000U) && (requestPending == 0U))
     {
-      lastRequestTick = now;
-      OBD_SendSpeedRequest();
-      requestTick = now;
-      requestPending = 1U;
+		lastRequestTick = now;
+		OBD_SendSpeedRequest();
+		requestTick = now;
+		requestPending = 1U;
     }
   }
   /* USER CODE END 3 */
@@ -226,17 +226,15 @@ static void MX_CAN2_Init(void)
 }
 
 /**
-  * @brief USART3 initialization function
-  * @note  USART3 is routed to PC10 (TX) and PC11 (RX).
+  * @brief UART4 initialization function
+  * @note  UART4 uses its default pins: PC10 (TX) and PC11 (RX).
   */
-static void MX_USART3_Init(void)
+static void MX_UART4_Init(void)
 {
   GPIO_InitTypeDef GPIO_InitStruct = {0};
 
-  __HAL_RCC_AFIO_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
-  __HAL_RCC_USART3_CLK_ENABLE();
-  __HAL_AFIO_REMAP_USART3_PARTIAL();
+  __HAL_RCC_UART4_CLK_ENABLE();
 
   GPIO_InitStruct.Pin = GPIO_PIN_10;
   GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
@@ -248,11 +246,11 @@ static void MX_USART3_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  USART3->CR1 = 0U;
-  USART3->CR2 = 0U;
-  USART3->CR3 = 0U;
-  USART3->BRR = (HAL_RCC_GetPCLK1Freq() + 57600U) / 115200U;
-  USART3->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
+  UART4->CR1 = 0U;
+  UART4->CR2 = 0U;
+  UART4->CR3 = 0U;
+  UART4->BRR = (HAL_RCC_GetPCLK1Freq() + 57600U) / 115200U;
+  UART4->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
 }
 
 static void CAN_Filter_Init(void)
@@ -280,10 +278,10 @@ static void UART_Write(const char *text)
 {
   while (*text != '\0')
   {
-    while ((USART3->SR & USART_SR_TXE) == 0U)
+    while ((UART4->SR & USART_SR_TXE) == 0U)
     {
     }
-    USART3->DR = (uint16_t)(uint8_t)*text;
+    UART4->DR = (uint16_t)(uint8_t)*text;
     text++;
   }
 }
