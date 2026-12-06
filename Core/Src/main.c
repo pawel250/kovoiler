@@ -57,7 +57,7 @@ static void MX_UART4_Init(void);
 static void CAN_Filter_Init(void);
 static void UART_Write(const char *text);
 static uint8_t OBD_ProcessReceivedFrames(void);
-static void OBD_SendSpeedRequest(void);
+static uint8_t OBD_SendSpeedRequest(void);
 
 /* USER CODE END PFP */
 
@@ -138,11 +138,15 @@ int main(void)
 
     if (((now - lastRequestTick) >= 1000U) && (requestPending == 0U))
     {
-		lastRequestTick = now;
-		OBD_SendSpeedRequest();
-		requestTick = now;
-		requestPending = 1U;
+      lastRequestTick = now;
+      if (OBD_SendSpeedRequest() != 0U)
+      {
+        requestTick = now;
+        requestPending = 1U;
+      }
     }
+
+    __WFI();
   }
   /* USER CODE END 3 */
 }
@@ -321,7 +325,7 @@ static uint8_t OBD_ProcessReceivedFrames(void)
   return responseReceived;
 }
 
-static void OBD_SendSpeedRequest(void)
+static uint8_t OBD_SendSpeedRequest(void)
 {
   CAN_TxHeaderTypeDef header = {0};
   uint32_t mailbox;
@@ -335,7 +339,10 @@ static void OBD_SendSpeedRequest(void)
   if (HAL_CAN_AddTxMessage(&hcan2, &header, obdSpeedRequest, &mailbox) != HAL_OK)
   {
     UART_Write("CAN transmit error\r\n");
+    return 0U;
   }
+
+  return 1U;
 }
 
 /**
