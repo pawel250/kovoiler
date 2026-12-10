@@ -45,8 +45,13 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 MEMORY
 {
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 64K
-  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 128K
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 126K
+  CONFIG   (r)     : ORIGIN = 0x801F800,   LENGTH = 2K   /* last flash page: saved configuration (config.c) */
 }
+
+/* Start of the configuration page, used by config.c */
+_config_flash_start = ORIGIN(CONFIG);
+_config_flash_size = LENGTH(CONFIG);
 
 /* Sections */
 SECTIONS
