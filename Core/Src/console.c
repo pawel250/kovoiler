@@ -1,0 +1,273 @@
+/**
+  * @file    console.c
+  * @brief   Text commands on the serial console. See console.h for the list.
+  *
+  * Characters are echoed. Enter (CR or LF) runs the line, Backspace deletes.
+  */
+#include "console.h"
+#include "config.h"
+#include "obd.h"
+#include "serial.h"
+#include <errno.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LINE_MAX_LENGTH   64U
+#define MAX_ARGS          4U
+#define PROMPT            "> "
+
+#define CHAR_BACKSPACE    '\b'
+#define CHAR_DELETE       0x7F
+
+typedef struct
+{
+  const char *name;
+  const char *usage;
+  void (*handler)(int argc, char *argv[]);
+} command_t;
+
+static void cmd_help(int argc, char *argv[]);
+static void cmd_get(int argc, char *argv[]);
+static void cmd_set(int argc, char *argv[]);
+static void cmd_save(int argc, char *argv[]);
+static void cmd_defaults(int argc, char *argv[]);
+static void cmd_status(int argc, char *argv[]);
+
+static const command_t commands[] =
+{
+  { "help",     "help                  this list",                       cmd_help     },
+  { "get",      "get [name]            show one or all parameters",      cmd_get      },
+  { "set",      "set <name> <value>    change a parameter",              cmd_set      },
+  { "save",     "save                  store parameters in flash",       cmd_save     },
+  { "defaults", "defaults              restore default parameters",      cmd_defaults },
+  { "status",   "status                current readings",                cmd_status   },
+};
+
+#define COMMAND_COUNT  (sizeof(commands) / sizeof(commands[0]))
+
+static char     line[LINE_MAX_LENGTH];
+static uint32_t line_length;
+static char     previous_char;
+
+static void handle_char(char c);
+static void execute_line(char *text);
+static int  split_arguments(char *text, char *argv[], int max_args);
+static bool parse_int(const char *text, int32_t *value);
+static void print_param(const config_param_t *param);
+
+void console_init(void)
+{
+  line_length = 0U;
+  previous_char = '\0';
+  serial_write("Type 'help' for commands\r\n" PROMPT);
+}
+
+void console_poll(void)
+{
+  char c;
+
+  while (serial_read_char(&c))
+  {
+    handle_char(c);
+  }
+}
+
+static void handle_char(char c)
+{
+  const bool lf_after_cr = (c == '\n') && (previous_char == '\r');
+
+  previous_char = c;
+
+  if ((c == '\r') || (c == '\n'))
+  {
+    if (lf_after_cr)
+    {
+      return;   /* terminal sent CR LF: the line was already run on CR */
+    }
+    serial_write("\r\n");
+    line[line_length] = '\0';
+    execute_line(line);
+    line_length = 0U;
+    serial_write(PROMPT);
+  }
+  else if ((c == CHAR_BACKSPACE) || (c == CHAR_DELETE))
+  {
+    if (line_length > 0U)
+    {
+      line_length--;
+      serial_write("\b \b");
+    }
+  }
+  else if ((c >= ' ') && (c <= '~') && (line_length < (LINE_MAX_LENGTH - 1U)))
+  {
+    const char echo[2] = { c, '\0' };
+
+    line[line_length++] = c;
+    serial_write(echo);
+  }
+  else
+  {
+    /* control character or line full: ignore */
+  }
+}
+
+static void execute_line(char *text)
+{
+  char *argv[MAX_ARGS];
+  const int argc = split_arguments(text, argv, (int)MAX_ARGS);
+
+  if (argc == 0)
+  {
+    return;
+  }
+
+  for (size_t i = 0U; i < COMMAND_COUNT; i++)
+  {
+    if (strcmp(argv[0], commands[i].name) == 0)
+    {
+      commands[i].handler(argc, argv);
+      return;
+    }
+  }
+
+  serial_printf("Unknown command '%s', type 'help'\r\n", argv[0]);
+}
+
+/* Split the line in place at spaces/tabs. Returns the number of words (at most max_args). */
+static int split_arguments(char *text, char *argv[], int max_args)
+{
+  int argc = 0;
+  char *word = strtok(text, " \t");
+
+  while ((word != NULL) && (argc < max_args))
+  {
+    argv[argc++] = word;
+    word = strtok(NULL, " \t");
+  }
+  return argc;
+}
+
+/* Whole decimal number, optionally negative, that fits in int32_t. */
+static bool parse_int(const char *text, int32_t *value)
+{
+  char *end;
+  long number;
+
+  errno = 0;
+  number = strtol(text, &end, 10);
+
+  if ((end == text) || (*end != '\0') || (errno == ERANGE) ||
+      (number < INT32_MIN) || (number > INT32_MAX))
+  {
+    return false;
+  }
+
+  *value = (int32_t)number;
+  return true;
+}
+
+static void print_param(const config_param_t *param)
+{
+  int32_t value = 0;
+
+  (void)config_get_param(param->name, &value);
+  serial_printf("%-16s = %ld %s  [%ld .. %ld]\r\n", param->name, (long)value, param->unit,
+                (long)param->min, (long)param->max);
+}
+
+static void cmd_help(int argc, char *argv[])
+{
+  (void)argc;
+  (void)argv;
+
+  for (size_t i = 0U; i < COMMAND_COUNT; i++)
+  {
+    serial_printf("  %s\r\n", commands[i].usage);
+  }
+}
+
+static void cmd_get(int argc, char *argv[])
+{
+  if (argc == 1)
+  {
+    for (size_t i = 0U; i < config_param_count(); i++)
+    {
+      print_param(config_param_at(i));
+    }
+    return;
+  }
+
+  for (size_t i = 0U; i < config_param_count(); i++)
+  {
+    if (strcmp(config_param_at(i)->name, argv[1]) == 0)
+    {
+      print_param(config_param_at(i));
+      return;
+    }
+  }
+
+  serial_printf("Error: %s\r\n", config_status_text(CONFIG_UNKNOWN_PARAM));
+}
+
+static void cmd_set(int argc, char *argv[])
+{
+  int32_t value;
+  config_status_t status;
+
+  if (argc != 3)
+  {
+    serial_write("Usage: set <name> <value>\r\n");
+    return;
+  }
+  if (!parse_int(argv[2], &value))
+  {
+    serial_printf("Error: '%s' is not a whole number\r\n", argv[2]);
+    return;
+  }
+
+  status = config_set_param(argv[1], value);
+  if (status != CONFIG_OK)
+  {
+    serial_printf("Error: %s\r\n", config_status_text(status));
+    return;
+  }
+
+  serial_printf("%s = %ld (use 'save' to keep after reset)\r\n", argv[1], (long)value);
+}
+
+static void cmd_save(int argc, char *argv[])
+{
+  (void)argc;
+  (void)argv;
+
+  const config_status_t status = config_save();
+  serial_printf("%s\r\n", (status == CONFIG_OK) ? "Saved" : config_status_text(status));
+}
+
+static void cmd_defaults(int argc, char *argv[])
+{
+  (void)argc;
+  (void)argv;
+
+  config_set_defaults();
+  serial_write("Defaults restored (use 'save' to keep after reset)\r\n");
+}
+
+static void cmd_status(int argc, char *argv[])
+{
+  uint8_t speed_kmh;
+  uint32_t age_ms;
+
+  (void)argc;
+  (void)argv;
+
+  if (obd_get_speed(&speed_kmh, &age_ms))
+  {
+    serial_printf("Speed: %u km/h (%lu ms ago)\r\n", (unsigned int)speed_kmh, (unsigned long)age_ms);
+  }
+  else
+  {
+    serial_write("Speed: no data\r\n");
+  }
+}

@@ -8,13 +8,15 @@
   * Application logic lives in separate modules:
   *   config.c  - configuration parameters (get/set, flash storage)
   *   valve.c   - oil valve output PB1 (active high)
-  *   serial.c  - UART4 console
+  *   serial.c  - UART4 driver
+  *   console.c - text commands (get/set/save...)
   *   can_bus.c - CAN2 driver
   *   obd.c     - OBD-II vehicle speed
   ******************************************************************************
   */
 #include "main.h"
 #include "config.h"
+#include "console.h"
 #include "valve.h"
 #include "serial.h"
 #include "obd.h"
@@ -44,12 +46,14 @@ int main(void)
   obd_init();
 
   serial_write("OBD speed reader ready\r\n");
+  console_init();
 
   while (1)
   {
     uint32_t now = HAL_GetTick();
 
     obd_poll(now);
+    console_poll();
 
     __WFI();
   }
