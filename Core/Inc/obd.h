@@ -8,6 +8,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef struct
+{
+  uint32_t requests;      /* speed requests sent */
+  uint32_t responses;     /* valid speed responses received */
+  uint32_t timeouts;      /* requests without a response */
+  uint32_t send_errors;   /* request could not be queued */
+} obd_stats_t;
+
+/** Initialise CAN and start TIM6, which paces the speed requests (config speed_poll_ms). */
 void obd_init(void);
 
 /** Call regularly from the main loop: sends requests, handles responses and timeouts. */
@@ -20,5 +29,7 @@ void obd_poll(uint32_t now_ms);
   * @retval true if a speed was ever received
   */
 bool obd_get_speed(uint8_t *speed_kmh, uint32_t *age_ms);
+
+void obd_get_stats(obd_stats_t *stats);
 
 #endif /* OBD_H */

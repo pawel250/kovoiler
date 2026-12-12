@@ -5,10 +5,15 @@
   * Request:  ID 0x7DF (broadcast to all ECUs)   02 01 0D 00 00 00 00 00
   * Response: ID 0x7E8..0x7EF (ECU 1..8)          03 41 0D <speed km/h> ...
   * Byte 0 is the ISO 15765-2 single-frame header: upper nibble 0, lower nibble = payload length.
+  *
+  * Timing: TIM6 ticks every speed_poll_ms and marks a request as due. The request is
+  * sent from obd_poll() as soon as no other request is waiting for its response.
+  * A request without a response within obd_timeout_ms is cancelled.
   */
 #include "obd.h"
 #include "can_bus.h"
 #include "config.h"
+#include "periodic_timer.h"
 #include "serial.h"
 #include "stm32f1xx_hal.h"
 
@@ -32,10 +37,12 @@ typedef enum
 static struct
 {
   obd_state_t state;
-  uint32_t    last_request_ms;
+  bool        request_due;
+  uint32_t    request_time_ms;
   bool        speed_valid;
   uint8_t     speed_kmh;
   uint32_t    speed_time_ms;
+  obd_stats_t stats;
 } obd;
 
 static bool obd_send_speed_request(void);
@@ -47,43 +54,53 @@ void obd_init(void)
   can_bus_init(OBD_RESPONSE_ID_FIRST, OBD_RESPONSE_ID_MASK);
 
   obd.state = OBD_IDLE;
-  obd.last_request_ms = HAL_GetTick() - (uint32_t)config_get()->speed_poll_ms;   /* first request right away */
+  obd.request_due = true;   /* first request right away */
+
+  periodic_timer_init((uint32_t)config_get()->speed_poll_ms);
 }
 
 void obd_poll(uint32_t now_ms)
 {
   const config_t *cfg = config_get();
-  uint32_t since_request_ms;
+
+  periodic_timer_set_period((uint32_t)cfg->speed_poll_ms);   /* follows "set speed_poll_ms" */
 
   obd_handle_responses(now_ms);
 
-  since_request_ms = now_ms - obd.last_request_ms;
-
-  switch (obd.state)
+  if ((obd.state == OBD_WAITING_FOR_RESPONSE) &&
+      ((now_ms - obd.request_time_ms) >= (uint32_t)cfg->obd_timeout_ms))
   {
-    case OBD_WAITING_FOR_RESPONSE:
-      if (since_request_ms >= (uint32_t)cfg->obd_timeout_ms)
-      {
-        serial_write("OBD response timeout\r\n");
-        obd.state = OBD_IDLE;
-      }
-      break;
+    can_bus_abort_pending();
+    obd.stats.timeouts++;
+    obd.state = OBD_IDLE;
+    if (cfg->log_level >= LOG_INFO)
+    {
+      serial_write("OBD response timeout\r\n");
+    }
+  }
 
-    case OBD_IDLE:
-    default:
-      if (since_request_ms >= (uint32_t)cfg->speed_poll_ms)
+  if (periodic_timer_elapsed())
+  {
+    obd.request_due = true;
+  }
+
+  if (obd.request_due && (obd.state == OBD_IDLE))
+  {
+    obd.request_due = false;
+    if (obd_send_speed_request())
+    {
+      obd.stats.requests++;
+      obd.request_time_ms = now_ms;
+      obd.state = OBD_WAITING_FOR_RESPONSE;
+    }
+    else
+    {
+      obd.stats.send_errors++;
+      if (cfg->log_level >= LOG_INFO)
       {
-        obd.last_request_ms = now_ms;
-        if (obd_send_speed_request())
-        {
-          obd.state = OBD_WAITING_FOR_RESPONSE;
-        }
-        else
-        {
-          serial_write("CAN transmit error\r\n");
-        }
+        serial_write("CAN transmit error\r\n");
       }
-      break;
+    }
   }
 }
 
@@ -98,6 +115,11 @@ bool obd_get_speed(uint8_t *speed_kmh, uint32_t *age_ms)
     *age_ms = HAL_GetTick() - obd.speed_time_ms;
   }
   return obd.speed_valid;
+}
+
+void obd_get_stats(obd_stats_t *stats)
+{
+  *stats = obd.stats;
 }
 
 static bool obd_send_speed_request(void)
@@ -124,6 +146,7 @@ static void obd_handle_responses(uint32_t now_ms)
       obd.speed_kmh = speed_kmh;
       obd.speed_time_ms = now_ms;
       obd.speed_valid = true;
+      obd.stats.responses++;
       obd.state = OBD_IDLE;
 
       if (config_get()->log_level >= LOG_INFO)

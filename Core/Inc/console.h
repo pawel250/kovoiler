@@ -8,7 +8,7 @@
   *   set <name> <value>    change a parameter (active at once, not saved)
   *   save                  store parameters in flash
   *   defaults              restore default parameters (not saved)
-  *   status                current speed and its age
+  *   status                speed, OBD counters, CAN error state
   */
 #ifndef CONSOLE_H
 #define CONSOLE_H

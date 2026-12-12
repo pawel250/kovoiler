@@ -173,6 +173,18 @@ void HAL_UART_MspInit(UART_HandleTypeDef* huart)
   }
 }
 
+/**
+  * @brief TIM base MSP Initialization: clock only (NVIC is set up by the module).
+  * @param htim_base: TIM handle pointer
+  */
+void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* htim_base)
+{
+  if(htim_base->Instance==TIM6)
+  {
+    __HAL_RCC_TIM6_CLK_ENABLE();
+  }
+}
+
 /* USER CODE BEGIN 1 */
 
 /* USER CODE END 1 */

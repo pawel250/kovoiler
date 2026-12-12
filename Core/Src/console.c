@@ -5,6 +5,7 @@
   * Characters are echoed. Enter (CR or LF) runs the line, Backspace deletes.
   */
 #include "console.h"
+#include "can_bus.h"
 #include "config.h"
 #include "obd.h"
 #include "serial.h"
@@ -258,6 +259,8 @@ static void cmd_status(int argc, char *argv[])
 {
   uint8_t speed_kmh;
   uint32_t age_ms;
+  obd_stats_t obd_stats;
+  can_bus_status_t can;
 
   (void)argc;
   (void)argv;
@@ -270,4 +273,15 @@ static void cmd_status(int argc, char *argv[])
   {
     serial_write("Speed: no data\r\n");
   }
+
+  obd_get_stats(&obd_stats);
+  serial_printf("OBD:   requests %lu, responses %lu, timeouts %lu, send errors %lu\r\n",
+                (unsigned long)obd_stats.requests, (unsigned long)obd_stats.responses,
+                (unsigned long)obd_stats.timeouts, (unsigned long)obd_stats.send_errors);
+
+  can_bus_get_status(&can);
+  serial_printf("CAN:   %s, TEC %u, REC %u, lost frames %lu\r\n",
+                can.bus_off ? "BUS-OFF" : (can.error_passive ? "error passive" : "error active"),
+                (unsigned int)can.tx_error_count, (unsigned int)can.rx_error_count,
+                (unsigned long)can.rx_frames_lost);
 }

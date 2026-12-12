@@ -11,6 +11,7 @@
   *   serial.c  - UART4 driver
   *   console.c - text commands (get/set/save...)
   *   can_bus.c - CAN2 driver
+  *   periodic_timer.c - TIM6 tick that paces the OBD requests
   *   obd.c     - OBD-II vehicle speed
   ******************************************************************************
   */

@@ -6,6 +6,14 @@
   * Bit timing, PCLK1 = 36 MHz:
   *   prescaler 4 -> 9 MHz time quantum, 1 + 13 + 4 = 18 tq per bit
   *   -> 500 kbit/s, sample point 14/18 = 77.8 %
+  *
+  * Reception: the RX FIFO0 interrupt copies frames into a small queue,
+  * can_bus_receive() takes them out in the main loop.
+  *
+  * Transmission: automatic retransmission is on, so a frame that loses
+  * arbitration or hits a bus error is sent again by the hardware. If nobody
+  * acknowledges it (ECU off) it would be repeated forever, so the caller
+  * cancels it with can_bus_abort_pending() after its timeout.
   */
 #include "can_bus.h"
 #include "main.h"
@@ -17,7 +25,16 @@
 #define FILTER_STD_ID(id)       ((uint32_t)(id) << 5U)
 #define FILTER_MATCH_IDE_RTR    0x0006U   /* low half: require IDE = 0 (standard) and RTR = 0 (data) */
 
+#define CAN_RX_IRQ_PRIORITY     5U
+#define RX_QUEUE_SIZE           8U
+
 static CAN_HandleTypeDef hcan2;
+
+/* Queue: written only by the interrupt (head), read only by the main loop (tail). */
+static can_frame_t       rx_queue[RX_QUEUE_SIZE];
+static volatile uint32_t rx_head;
+static volatile uint32_t rx_tail;
+static volatile uint32_t rx_frames_lost;
 
 static void can_bus_configure_filter(uint16_t accept_id, uint16_t accept_mask);
 
@@ -32,7 +49,7 @@ void can_bus_init(uint16_t accept_id, uint16_t accept_mask)
   hcan2.Init.TimeTriggeredMode = DISABLE;
   hcan2.Init.AutoBusOff = ENABLE;
   hcan2.Init.AutoWakeUp = DISABLE;
-  hcan2.Init.AutoRetransmission = DISABLE;
+  hcan2.Init.AutoRetransmission = ENABLE;
   hcan2.Init.ReceiveFifoLocked = DISABLE;
   hcan2.Init.TransmitFifoPriority = DISABLE;
 
@@ -43,7 +60,11 @@ void can_bus_init(uint16_t accept_id, uint16_t accept_mask)
 
   can_bus_configure_filter(accept_id, accept_mask);
 
-  if (HAL_CAN_Start(&hcan2) != HAL_OK)
+  HAL_NVIC_SetPriority(CAN2_RX0_IRQn, CAN_RX_IRQ_PRIORITY, 0U);
+  HAL_NVIC_EnableIRQ(CAN2_RX0_IRQn);
+
+  if ((HAL_CAN_ActivateNotification(&hcan2, CAN_IT_RX_FIFO0_MSG_PENDING) != HAL_OK) ||
+      (HAL_CAN_Start(&hcan2) != HAL_OK))
   {
     Error_Handler();
   }
@@ -63,23 +84,68 @@ bool can_bus_send(const can_frame_t *frame)
   return HAL_CAN_AddTxMessage(&hcan2, &header, frame->data, &mailbox) == HAL_OK;
 }
 
+void can_bus_abort_pending(void)
+{
+  (void)HAL_CAN_AbortTxRequest(&hcan2, CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
+}
+
 bool can_bus_receive(can_frame_t *frame)
 {
-  CAN_RxHeaderTypeDef header;
-
-  if (HAL_CAN_GetRxFifoFillLevel(&hcan2, CAN_RX_FIFO0) == 0U)
+  if (rx_tail == rx_head)
   {
     return false;
   }
 
-  if (HAL_CAN_GetRxMessage(&hcan2, CAN_RX_FIFO0, &header, frame->data) != HAL_OK)
-  {
-    return false;
-  }
-
-  frame->id = (uint16_t)header.StdId;
-  frame->length = (uint8_t)header.DLC;
+  *frame = rx_queue[rx_tail];
+  rx_tail = (rx_tail + 1U) % RX_QUEUE_SIZE;
   return true;
+}
+
+void can_bus_get_status(can_bus_status_t *status)
+{
+  const uint32_t esr = CAN2->ESR;
+
+  status->tx_error_count = (uint8_t)((esr & CAN_ESR_TEC) >> CAN_ESR_TEC_Pos);
+  status->rx_error_count = (uint8_t)((esr & CAN_ESR_REC) >> CAN_ESR_REC_Pos);
+  status->error_passive = (esr & CAN_ESR_EPVF) != 0U;
+  status->bus_off = (esr & CAN_ESR_BOFF) != 0U;
+  status->rx_frames_lost = rx_frames_lost;
+}
+
+void CAN2_RX0_IRQHandler(void)
+{
+  HAL_CAN_IRQHandler(&hcan2);
+}
+
+/* Called by HAL_CAN_IRQHandler when FIFO0 holds frames. */
+void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
+{
+  CAN_RxHeaderTypeDef header;
+  uint8_t data[8];
+
+  while (HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0) > 0U)
+  {
+    if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &header, data) != HAL_OK)
+    {
+      return;
+    }
+
+    const uint32_t next_head = (rx_head + 1U) % RX_QUEUE_SIZE;
+    if (next_head == rx_tail)
+    {
+      rx_frames_lost++;
+      continue;
+    }
+
+    can_frame_t *frame = &rx_queue[rx_head];
+    frame->id = (uint16_t)header.StdId;
+    frame->length = (uint8_t)header.DLC;
+    for (uint32_t i = 0U; i < sizeof(frame->data); i++)
+    {
+      frame->data[i] = data[i];
+    }
+    rx_head = next_head;
+  }
 }
 
 static void can_bus_configure_filter(uint16_t accept_id, uint16_t accept_mask)
