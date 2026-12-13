@@ -7,7 +7,7 @@
   * The project is no longer generated with STM32CubeMX; edit this file freely.
   * Application logic lives in separate modules:
   *   config.c  - configuration parameters (get/set, flash storage)
-  *   valve.c   - oil valve PB1 (active high), TIM3 one-pulse
+  *   valve.c   - oil valve PB15 (active high), TIM1 one-pulse
   *   oiler.c   - when and how long to open the valve
   *   serial.c  - UART4 driver
   *   console.c - text commands (get/set/save...)
@@ -34,7 +34,7 @@ int main(void)
 {
   HAL_Init();
 
-  /* Valve first: drive PB1 low before anything else can fail. */
+  /* Valve first: drive PB15 low before anything else can fail. */
   valve_init();
 
   SystemClock_Config();
