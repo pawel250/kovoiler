@@ -14,6 +14,7 @@
   *   can_bus.c - CAN2 driver
   *   periodic_timer.c - TIM6 tick that paces the OBD requests
   *   temperature.c - internal temperature sensor (ADC1)
+  *   watchdog.c - IWDG, resets the MCU if the main loop hangs
   *   obd.c     - OBD-II vehicle speed
   ******************************************************************************
   */
@@ -25,6 +26,7 @@
 #include "obd.h"
 #include "oiler.h"
 #include "temperature.h"
+#include "watchdog.h"
 
 static void SystemClock_Config(void);
 
@@ -38,6 +40,7 @@ int main(void)
   SystemClock_Config();
 
   serial_init();
+  serial_printf("\r\nKovoiler start, reset cause: %s\r\n", watchdog_reset_cause());
 
   if (config_init())
   {
@@ -55,6 +58,7 @@ int main(void)
 
   serial_write("Kovoiler ready\r\n");
   console_init();
+  watchdog_init();
 
   while (1)
   {
@@ -63,6 +67,7 @@ int main(void)
     obd_poll(now);
     temperature_poll(now);
     oiler_poll(now);
+    watchdog_refresh();
     console_poll();
 
     __WFI();
