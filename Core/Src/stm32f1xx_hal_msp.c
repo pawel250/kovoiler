@@ -197,6 +197,18 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* hadc)
   }
 }
 
+/**
+  * @brief TIM PWM MSP Initialization: clock only (PB1 is configured in valve.c).
+  * @param htim_pwm: TIM handle pointer
+  */
+void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef* htim_pwm)
+{
+  if(htim_pwm->Instance==TIM3)
+  {
+    __HAL_RCC_TIM3_CLK_ENABLE();
+  }
+}
+
 /* USER CODE BEGIN 1 */
 
 /* USER CODE END 1 */

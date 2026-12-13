@@ -75,7 +75,7 @@ void obd_poll(uint32_t now_ms)
     obd.state = OBD_IDLE;
     if (cfg->log_level >= LOG_INFO)
     {
-      serial_write("OBD response timeout\r\n");
+      //serial_write("OBD response timeout\r\n");
     }
   }
 

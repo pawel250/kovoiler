@@ -8,7 +8,8 @@
   *   set <name> <value>    change a parameter (active at once, not saved)
   *   save                  store parameters in flash
   *   defaults              restore default parameters (not saved)
-  *   status                speed, temperature, OBD counters, CAN error state
+  *   status                speed, temperature, oiler, valve, OBD counters, CAN state
+  *   prime <ms>            open the valve for <ms> (test, filling the oil line)
   */
 #ifndef CONSOLE_H
 #define CONSOLE_H

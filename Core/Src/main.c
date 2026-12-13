@@ -7,7 +7,8 @@
   * The project is no longer generated with STM32CubeMX; edit this file freely.
   * Application logic lives in separate modules:
   *   config.c  - configuration parameters (get/set, flash storage)
-  *   valve.c   - oil valve output PB1 (active high)
+  *   valve.c   - oil valve PB1 (active high), TIM3 one-pulse
+  *   oiler.c   - when and how long to open the valve
   *   serial.c  - UART4 driver
   *   console.c - text commands (get/set/save...)
   *   can_bus.c - CAN2 driver
@@ -22,6 +23,7 @@
 #include "valve.h"
 #include "serial.h"
 #include "obd.h"
+#include "oiler.h"
 #include "temperature.h"
 
 static void SystemClock_Config(void);
@@ -48,8 +50,10 @@ int main(void)
 
   obd_init();
   temperature_init();
+  valve_start();
+  oiler_init();
 
-  serial_write("OBD speed reader ready\r\n");
+  serial_write("Kovoiler ready\r\n");
   console_init();
 
   while (1)
@@ -58,6 +62,7 @@ int main(void)
 
     obd_poll(now);
     temperature_poll(now);
+    oiler_poll(now);
     console_poll();
 
     __WFI();

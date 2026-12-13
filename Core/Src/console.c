@@ -8,8 +8,10 @@
 #include "can_bus.h"
 #include "config.h"
 #include "obd.h"
+#include "oiler.h"
 #include "serial.h"
 #include "temperature.h"
+#include "valve.h"
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -35,6 +37,7 @@ static void cmd_set(int argc, char *argv[]);
 static void cmd_save(int argc, char *argv[]);
 static void cmd_defaults(int argc, char *argv[]);
 static void cmd_status(int argc, char *argv[]);
+static void cmd_prime(int argc, char *argv[]);
 
 static const command_t commands[] =
 {
@@ -44,6 +47,7 @@ static const command_t commands[] =
   { "save",     "save                  store parameters in flash",       cmd_save     },
   { "defaults", "defaults              restore default parameters",      cmd_defaults },
   { "status",   "status                current readings",                cmd_status   },
+  { "prime",    "prime <ms>            open the valve (test, filling the oil line)", cmd_prime    },
 };
 
 #define COMMAND_COUNT  (sizeof(commands) / sizeof(commands[0]))
@@ -264,6 +268,8 @@ static void cmd_status(int argc, char *argv[])
   can_bus_status_t can;
   int32_t celsius_x10;
   char temperature_text[12];
+  oiler_status_t oiler_status;
+  valve_stats_t valve_stats;
 
   (void)argc;
   (void)argv;
@@ -287,6 +293,16 @@ static void cmd_status(int argc, char *argv[])
     serial_write("Temp:  no data\r\n");
   }
 
+  oiler_get_status(&oiler_status);
+  valve_get_stats(&valve_stats);
+  serial_printf("Oiler: %lu / %ld m to next dose%s, doses %lu, last %lu ms\r\n",
+                (unsigned long)oiler_status.distance_m, (long)config_get()->dose_distance_m,
+                oiler_status.speed_ok ? "" : " (no speed, paused)",
+                (unsigned long)oiler_status.doses, (unsigned long)oiler_status.last_pulse_ms);
+  serial_printf("Valve: %s, pulses %lu, total open %lu ms\r\n",
+                valve_is_open() ? "OPEN" : "closed",
+                (unsigned long)valve_stats.pulses, (unsigned long)valve_stats.total_open_ms);
+
   obd_get_stats(&obd_stats);
   serial_printf("OBD:   requests %lu, responses %lu, timeouts %lu, send errors %lu\r\n",
                 (unsigned long)obd_stats.requests, (unsigned long)obd_stats.responses,
@@ -297,4 +313,28 @@ static void cmd_status(int argc, char *argv[])
                 can.bus_off ? "BUS-OFF" : (can.error_passive ? "error passive" : "error active"),
                 (unsigned int)can.tx_error_count, (unsigned int)can.rx_error_count,
                 (unsigned long)can.rx_frames_lost);
+}
+
+static void cmd_prime(int argc, char *argv[])
+{
+  int32_t duration_ms;
+  const int32_t max_ms = config_get()->pulse_max_ms;
+
+  if ((argc != 2) || !parse_int(argv[1], &duration_ms))
+  {
+    serial_write("Usage: prime <ms>\r\n");
+    return;
+  }
+  if ((duration_ms < 1) || (duration_ms > max_ms))
+  {
+    serial_printf("Error: allowed 1 .. %ld ms (pulse_max_ms)\r\n", (long)max_ms);
+    return;
+  }
+  if (!valve_pulse((uint32_t)duration_ms))
+  {
+    serial_write("Error: valve is already open\r\n");
+    return;
+  }
+
+  serial_printf("Valve open for %ld ms\r\n", (long)duration_ms);
 }

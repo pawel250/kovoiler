@@ -8,6 +8,7 @@
   */
 #include "periodic_timer.h"
 #include "main.h"
+#include "timer_clock.h"
 
 #define TIMER_COUNT_HZ        2000U
 #define COUNTS_PER_MS         (TIMER_COUNT_HZ / 1000U)
@@ -17,13 +18,12 @@ static TIM_HandleTypeDef htim6;
 static volatile bool     tick_elapsed;
 static uint32_t          current_period_ms;
 
-static uint32_t timer_input_clock_hz(void);
 static uint32_t period_to_reload(uint32_t period_ms);
 
 void periodic_timer_init(uint32_t period_ms)
 {
   htim6.Instance = TIM6;
-  htim6.Init.Prescaler = (timer_input_clock_hz() / TIMER_COUNT_HZ) - 1U;
+  htim6.Init.Prescaler = (timer_clock_apb1_hz() / TIMER_COUNT_HZ) - 1U;
   htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim6.Init.Period = period_to_reload(period_ms);
   htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;   /* new period applies after the current one */
@@ -73,15 +73,6 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   {
     tick_elapsed = true;
   }
-}
-
-/* Timers on APB1 get PCLK1, doubled when the APB1 prescaler is not 1. */
-static uint32_t timer_input_clock_hz(void)
-{
-  const uint32_t pclk1 = HAL_RCC_GetPCLK1Freq();
-  const bool apb1_divided = (RCC->CFGR & RCC_CFGR_PPRE1) != RCC_CFGR_PPRE1_DIV1;
-
-  return apb1_divided ? (2U * pclk1) : pclk1;
 }
 
 static uint32_t period_to_reload(uint32_t period_ms)
