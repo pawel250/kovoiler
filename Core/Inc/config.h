@@ -27,17 +27,17 @@ typedef struct
   /* Oiling */
   int32_t min_speed_kmh;      /* no oiling below this speed */
   int32_t dose_distance_m;    /* distance between doses */
-  int32_t pulse_ms;           /* base valve open time per dose, before the temperature factor */
-  int32_t pulse_max_ms;       /* safety limit for any valve pulse */
 
-  /* Temperature compensation of the pulse length */
-  /* pulse = pulse_ms * factor / 100, factor goes linearly from factor_cold_pct at temp_cold_c
-     to factor_hot_pct at temp_hot_c and stays constant outside that range */
+  /* Valve open time per dose, from two points (temperature, time):
+     linear between them, pulse_cold_ms below temp_cold_c, pulse_hot_ms above temp_hot_c */
   int32_t temp_cold_c;
+  int32_t pulse_cold_ms;
   int32_t temp_hot_c;
-  int32_t factor_cold_pct;
-  int32_t factor_hot_pct;
-  int32_t temp_period_ms;     /* temperature measurement period */
+  int32_t pulse_hot_ms;
+  int32_t pulse_max_ms;       /* safety limit for any valve pulse (also "prime") */
+
+  /* Temperature measurement */
+  int32_t temp_period_ms;     /* measurement period */
   int32_t temp_offset_c;      /* calibration offset of the internal sensor */
 
   /* Console */

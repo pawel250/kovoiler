@@ -25,9 +25,12 @@ void oiler_poll(uint32_t now_ms);
 void oiler_get_status(oiler_status_t *status);
 
 /**
-  * Valve open time for one dose:
-  *   pulse_ms * factor / 100, factor from the temperature (see config.h),
-  *   limited to 1..pulse_max_ms. Without a temperature the factor is 100 %.
+  * Valve open time for one dose at the given temperature:
+  *   exponential curve between (temp_cold_c, pulse_cold_ms) and (temp_hot_c, pulse_hot_ms)
+  *   (follows the oil viscosity; e.g. 2000 ms at 0 C and 500 ms at 20 C give 1000 ms at 10 C),
+  *   pulse_cold_ms below temp_cold_c, pulse_hot_ms above temp_hot_c,
+  *   limited to 1..pulse_max_ms.
+  * Without a temperature reading the cold value is used (more oil rather than too little).
   */
 uint32_t oiler_pulse_ms(const config_t *cfg, bool temperature_valid, int32_t celsius_x10);
 

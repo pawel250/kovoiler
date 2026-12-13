@@ -18,6 +18,7 @@
 #include "temperature.h"
 #include "valve.h"
 #include "stm32f1xx_hal.h"
+#include <math.h>
 
 #define DISTANCE_UNITS_PER_M   3600U
 
@@ -82,29 +83,27 @@ uint32_t oiler_pulse_ms(const config_t *cfg, bool temperature_valid, int32_t cel
 {
   const int32_t cold_x10 = cfg->temp_cold_c * 10;
   const int32_t hot_x10 = cfg->temp_hot_c * 10;
-  int32_t factor_pct;
   int32_t pulse;
 
-  if (!temperature_valid)
+  if (!temperature_valid || (celsius_x10 <= cold_x10))
   {
-    factor_pct = 100;
-  }
-  else if (celsius_x10 <= cold_x10)
-  {
-    factor_pct = cfg->factor_cold_pct;
+    pulse = cfg->pulse_cold_ms;
   }
   else if (celsius_x10 >= hot_x10)
   {
-    factor_pct = cfg->factor_hot_pct;
+    pulse = cfg->pulse_hot_ms;
   }
   else
   {
-    /* linear between (cold, factor_cold) and (hot, factor_hot); here cold < hot */
-    factor_pct = cfg->factor_cold_pct +
-                 ((cfg->factor_hot_pct - cfg->factor_cold_pct) * (celsius_x10 - cold_x10)) / (hot_x10 - cold_x10);
+    /* Exponential curve through (cold, pulse_cold) and (hot, pulse_hot); here cold < hot.
+       Oil viscosity falls roughly exponentially with temperature, so the time needed
+       for the same amount of oil does too:
+         pulse = pulse_cold * (pulse_hot / pulse_cold) ^ fraction,
+       where fraction goes from 0 at temp_cold_c to 1 at temp_hot_c. */
+    const float fraction = (float)(celsius_x10 - cold_x10) / (float)(hot_x10 - cold_x10);
+    const float ratio = (float)cfg->pulse_hot_ms / (float)cfg->pulse_cold_ms;
+    pulse = (int32_t)lroundf((float)cfg->pulse_cold_ms * expf(fraction * logf(ratio)));
   }
-
-  pulse = (cfg->pulse_ms * factor_pct) / 100;
 
   if (pulse < 1)
   {

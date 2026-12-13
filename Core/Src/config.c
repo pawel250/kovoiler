@@ -13,31 +13,27 @@
 #include <string.h>
 
 #define CONFIG_MAGIC    0x4B4F5643U   /* "KOVC" */
-#define CONFIG_VERSION  2U            /* increase when config_t changes */
+#define CONFIG_VERSION  4U            /* increase when config_t changes */
 
 #define PARAM(field, unit, min, max, def) \
   { #field, unit, offsetof(config_t, field), min, max, def }
 
 static const config_param_t params[] =
 {
-  /* Oiling defaults:
-     dose distance from the previous oiler: at 50 km/h one dose every 90 s (= 1250 m).
-     Valve open time = pulse_ms * factor / 100, factor linear between the two points
-     and constant outside them:
-       0 C  -> 400 % -> 2000 ms
-       20 C ->         1065 ms
-       40 C ->  25 % ->  125 ms */
+  /* Valve open time: exponential curve (like oil viscosity) between
+     (temp_cold_c, pulse_cold_ms) and (temp_hot_c, pulse_hot_ms), constant outside that range.
+     Defaults: 2000 ms at 0 C and 125 ms at 40 C, which gives 500 ms at 20 C,
+     the same as the measurements of the previous oiler. */
   /*     field            unit     min     max      default */
   PARAM(speed_poll_ms,    "ms",    100,    10000,   1000),
   PARAM(obd_timeout_ms,   "ms",    100,    10000,   1000),
   PARAM(min_speed_kmh,    "km/h",  0,      100,     10),
-  PARAM(dose_distance_m,  "m",     100,    50000,   1250),
-  PARAM(pulse_ms,         "ms",    10,     10000,   500),
-  PARAM(pulse_max_ms,     "ms",    10,     10000,   3000),
+  PARAM(dose_distance_m,  "m",     100,    50000,   1000),
   PARAM(temp_cold_c,      "C",     -40,    50,      0),
+  PARAM(pulse_cold_ms,    "ms",    10,     10000,   2000),
   PARAM(temp_hot_c,       "C",     -40,    80,      40),
-  PARAM(factor_cold_pct,  "%",     10,     500,     400),
-  PARAM(factor_hot_pct,   "%",     10,     500,     25),
+  PARAM(pulse_hot_ms,     "ms",    10,     10000,   125),
+  PARAM(pulse_max_ms,     "ms",    10,     10000,   3000),
   PARAM(temp_period_ms,   "ms",    500,    60000,   5000),
   PARAM(temp_offset_c,    "C",     -50,    50,      0),
   PARAM(log_level,        "",      LOG_ERROR, LOG_DEBUG, LOG_INFO),
