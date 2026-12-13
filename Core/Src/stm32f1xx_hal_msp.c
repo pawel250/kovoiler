@@ -185,6 +185,18 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* htim_base)
   }
 }
 
+/**
+  * @brief ADC MSP Initialization: clock only (internal sensor, no pins).
+  * @param hadc: ADC handle pointer
+  */
+void HAL_ADC_MspInit(ADC_HandleTypeDef* hadc)
+{
+  if(hadc->Instance==ADC1)
+  {
+    __HAL_RCC_ADC1_CLK_ENABLE();
+  }
+}
+
 /* USER CODE BEGIN 1 */
 
 /* USER CODE END 1 */

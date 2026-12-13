@@ -12,6 +12,7 @@
   *   console.c - text commands (get/set/save...)
   *   can_bus.c - CAN2 driver
   *   periodic_timer.c - TIM6 tick that paces the OBD requests
+  *   temperature.c - internal temperature sensor (ADC1)
   *   obd.c     - OBD-II vehicle speed
   ******************************************************************************
   */
@@ -21,6 +22,7 @@
 #include "valve.h"
 #include "serial.h"
 #include "obd.h"
+#include "temperature.h"
 
 static void SystemClock_Config(void);
 
@@ -45,6 +47,7 @@ int main(void)
   }
 
   obd_init();
+  temperature_init();
 
   serial_write("OBD speed reader ready\r\n");
   console_init();
@@ -54,6 +57,7 @@ int main(void)
     uint32_t now = HAL_GetTick();
 
     obd_poll(now);
+    temperature_poll(now);
     console_poll();
 
     __WFI();

@@ -9,6 +9,7 @@
 #include "config.h"
 #include "obd.h"
 #include "serial.h"
+#include "temperature.h"
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -261,6 +262,8 @@ static void cmd_status(int argc, char *argv[])
   uint32_t age_ms;
   obd_stats_t obd_stats;
   can_bus_status_t can;
+  int32_t celsius_x10;
+  char temperature_text[12];
 
   (void)argc;
   (void)argv;
@@ -272,6 +275,16 @@ static void cmd_status(int argc, char *argv[])
   else
   {
     serial_write("Speed: no data\r\n");
+  }
+
+  if (temperature_get(&celsius_x10))
+  {
+    temperature_format(celsius_x10, temperature_text, sizeof(temperature_text));
+    serial_printf("Temp:  %s C (offset %ld C)\r\n", temperature_text, (long)config_get()->temp_offset_c);
+  }
+  else
+  {
+    serial_write("Temp:  no data\r\n");
   }
 
   obd_get_stats(&obd_stats);
