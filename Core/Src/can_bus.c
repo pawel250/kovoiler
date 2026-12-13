@@ -3,9 +3,10 @@
   * @brief   CAN2 driver (PB12 RX, PB13 TX), 500 kbit/s, standard 11-bit IDs only.
   *          Pins and clocks are configured in HAL_CAN_MspInit (stm32f1xx_hal_msp.c).
   *
-  * Bit timing, PCLK1 = 36 MHz:
-  *   prescaler 4 -> 9 MHz time quantum, 1 + 13 + 4 = 18 tq per bit
-  *   -> 500 kbit/s, sample point 14/18 = 77.8 %
+  * Bit timing: 16 time quanta per bit, 1 (sync) + 13 (BS1) + 2 (BS2),
+  * sample point 14/16 = 87.5 % (CiA recommendation for 500 kbit/s),
+  * resynchronisation jump width 2 tq. The prescaler follows from PCLK1:
+  *   prescaler = PCLK1 / (500 kbit/s * 16)   e.g. 24 MHz -> 3, 32 MHz -> 4
   *
   * Reception: the RX FIFO0 interrupt copies frames into a small queue,
   * can_bus_receive() takes them out in the main loop.
@@ -25,6 +26,9 @@
 #define FILTER_STD_ID(id)       ((uint32_t)(id) << 5U)
 #define FILTER_MATCH_IDE_RTR    0x0006U   /* low half: require IDE = 0 (standard) and RTR = 0 (data) */
 
+#define CAN_BITRATE             500000U
+#define CAN_TQ_PER_BIT          16U       /* 1 + 13 + 2 */
+
 #define CAN_RX_IRQ_PRIORITY     5U
 #define RX_QUEUE_SIZE           8U
 
@@ -37,14 +41,15 @@ static volatile uint32_t rx_tail;
 static volatile uint32_t rx_frames_lost;
 
 static void can_bus_configure_filter(uint16_t accept_id, uint16_t accept_mask);
+static uint32_t can_bus_prescaler(void);
 
 void can_bus_init(uint16_t accept_id, uint16_t accept_mask)
 {
   hcan2.Instance = CAN2;
-  hcan2.Init.Prescaler = 4;
+  hcan2.Init.Prescaler = can_bus_prescaler();
   hcan2.Init.TimeSeg1 = CAN_BS1_13TQ;
-  hcan2.Init.TimeSeg2 = CAN_BS2_4TQ;
-  hcan2.Init.SyncJumpWidth = CAN_SJW_1TQ;
+  hcan2.Init.TimeSeg2 = CAN_BS2_2TQ;
+  hcan2.Init.SyncJumpWidth = CAN_SJW_2TQ;
   hcan2.Init.Mode = CAN_MODE_NORMAL;
   hcan2.Init.TimeTriggeredMode = DISABLE;
   hcan2.Init.AutoBusOff = ENABLE;
@@ -146,6 +151,19 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
     }
     rx_head = next_head;
   }
+}
+
+/* An exact bit rate is required; stop if PCLK1 is not a multiple of 8 MHz. */
+static uint32_t can_bus_prescaler(void)
+{
+  const uint32_t quantum_hz = CAN_BITRATE * CAN_TQ_PER_BIT;
+  const uint32_t pclk1 = HAL_RCC_GetPCLK1Freq();
+
+  if ((pclk1 % quantum_hz) != 0U)
+  {
+    Error_Handler();
+  }
+  return pclk1 / quantum_hz;
 }
 
 static void can_bus_configure_filter(uint16_t accept_id, uint16_t accept_mask)

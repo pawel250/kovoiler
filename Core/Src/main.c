@@ -70,8 +70,13 @@ int main(void)
 }
 
 /**
-  * @brief System clock: HSE 12 MHz -> PREDIV1 /1 -> PLL x6 = 72 MHz SYSCLK,
-  *        AHB 72 MHz, APB1 36 MHz, APB2 72 MHz.
+  * @brief System clock 24 MHz: HSE 12 MHz -> PREDIV1 /2 = 6 MHz -> PLL x4 = 24 MHz.
+  *        SYSCLK = HCLK = PCLK1 = PCLK2 = 24 MHz, flash without wait states (max 24 MHz).
+  *
+  *        24 MHz is the lowest clock that gives CAN 500 kbit/s with 16 time quanta per bit
+  *        and the recommended 87.5 % sample point (see can_bus.c). At 12 MHz only
+  *        8 quanta (coarse) or 12 quanta (83.3 %) are possible.
+  *        CAN, UART, TIM and ADC settings are calculated from these clocks at start-up.
   */
 static void SystemClock_Config(void)
 {
@@ -80,12 +85,12 @@ static void SystemClock_Config(void)
 
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
-  RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
+  RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV2;
   RCC_OscInitStruct.Prediv1Source = RCC_PREDIV1_SOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL6;
-  RCC_OscInitStruct.PLL2.PLL2State = RCC_PLL_NONE;
+  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL4;
+  RCC_OscInitStruct.PLL2.PLL2State = RCC_PLL2_OFF;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -95,10 +100,10 @@ static void SystemClock_Config(void)
                               | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
   {
     Error_Handler();
   }
