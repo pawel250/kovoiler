@@ -38,6 +38,7 @@ static void cmd_save(int argc, char *argv[]);
 static void cmd_defaults(int argc, char *argv[]);
 static void cmd_status(int argc, char *argv[]);
 static void cmd_prime(int argc, char *argv[]);
+static void cmd_sim(int argc, char *argv[]);
 
 static const command_t commands[] =
 {
@@ -48,6 +49,7 @@ static const command_t commands[] =
   { "defaults", "defaults              restore default parameters",      cmd_defaults },
   { "status",   "status                current readings",                cmd_status   },
   { "prime",    "prime <ms>            open the valve (test, filling the oil line)", cmd_prime    },
+  { "sim",      "sim <speed|temp> <v|off>  force a reading (bench test)",  cmd_sim      },
 };
 
 #define COMMAND_COUNT  (sizeof(commands) / sizeof(commands[0]))
@@ -276,7 +278,14 @@ static void cmd_status(int argc, char *argv[])
 
   if (obd_get_speed(&speed_kmh, &age_ms))
   {
-    serial_printf("Speed: %u km/h (%lu ms ago)\r\n", (unsigned int)speed_kmh, (unsigned long)age_ms);
+    if (obd_speed_is_simulated())
+    {
+      serial_printf("Speed: %u km/h (SIMULATED)\r\n", (unsigned int)speed_kmh);
+    }
+    else
+    {
+      serial_printf("Speed: %u km/h (%lu ms ago)\r\n", (unsigned int)speed_kmh, (unsigned long)age_ms);
+    }
   }
   else
   {
@@ -286,7 +295,14 @@ static void cmd_status(int argc, char *argv[])
   if (temperature_get(&celsius_x10))
   {
     temperature_format(celsius_x10, temperature_text, sizeof(temperature_text));
-    serial_printf("Temp:  %s C (offset %ld C)\r\n", temperature_text, (long)config_get()->temp_offset_c);
+    if (temperature_is_simulated())
+    {
+      serial_printf("Temp:  %s C (SIMULATED)\r\n", temperature_text);
+    }
+    else
+    {
+      serial_printf("Temp:  %s C (offset %ld C)\r\n", temperature_text, (long)config_get()->temp_offset_c);
+    }
   }
   else
   {
@@ -337,4 +353,66 @@ static void cmd_prime(int argc, char *argv[])
   }
 
   serial_printf("Valve open for %ld ms\r\n", (long)duration_ms);
+}
+
+#define SIM_SPEED_MAX_KMH  255
+#define SIM_TEMP_MIN_C     (-40)
+#define SIM_TEMP_MAX_C     125
+
+/*
+ * sim                      show what is simulated
+ * sim speed <km/h> | off   force the speed seen by the oiler
+ * sim temp <C> | off       force the temperature seen by the oiler
+ * sim off                  back to real readings
+ */
+static void cmd_sim(int argc, char *argv[])
+{
+  int32_t value;
+
+  if ((argc == 2) && (strcmp(argv[1], "off") == 0))
+  {
+    obd_simulate_speed_off();
+    temperature_simulate_off();
+  }
+  else if ((argc == 3) && (strcmp(argv[1], "speed") == 0))
+  {
+    if (strcmp(argv[2], "off") == 0)
+    {
+      obd_simulate_speed_off();
+    }
+    else if (parse_int(argv[2], &value) && (value >= 0) && (value <= SIM_SPEED_MAX_KMH))
+    {
+      obd_simulate_speed((uint8_t)value);
+    }
+    else
+    {
+      serial_printf("Error: speed 0 .. %d km/h or 'off'\r\n", SIM_SPEED_MAX_KMH);
+      return;
+    }
+  }
+  else if ((argc == 3) && (strcmp(argv[1], "temp") == 0))
+  {
+    if (strcmp(argv[2], "off") == 0)
+    {
+      temperature_simulate_off();
+    }
+    else if (parse_int(argv[2], &value) && (value >= SIM_TEMP_MIN_C) && (value <= SIM_TEMP_MAX_C))
+    {
+      temperature_simulate(value * 10);
+    }
+    else
+    {
+      serial_printf("Error: temperature %d .. %d C or 'off'\r\n", SIM_TEMP_MIN_C, SIM_TEMP_MAX_C);
+      return;
+    }
+  }
+  else if (argc != 1)
+  {
+    serial_write("Usage: sim | sim speed <km/h|off> | sim temp <C|off> | sim off\r\n");
+    return;
+  }
+
+  serial_printf("Simulation: speed %s, temperature %s\r\n",
+                obd_speed_is_simulated() ? "ON" : "off",
+                temperature_is_simulated() ? "ON" : "off");
 }

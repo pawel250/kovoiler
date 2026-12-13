@@ -10,6 +10,10 @@
   *   defaults              restore default parameters (not saved)
   *   status                speed, temperature, oiler, valve, OBD counters, CAN state
   *   prime <ms>            open the valve for <ms> (test, filling the oil line)
+  *   sim                   show simulation state
+  *   sim speed <km/h|off>  bench test: force the speed (not saved)
+  *   sim temp <C|off>      bench test: force the temperature (not saved)
+  *   sim off               back to real readings
   */
 #ifndef CONSOLE_H
 #define CONSOLE_H

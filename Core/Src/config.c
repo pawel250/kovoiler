@@ -13,7 +13,7 @@
 #include <string.h>
 
 #define CONFIG_MAGIC    0x4B4F5643U   /* "KOVC" */
-#define CONFIG_VERSION  1U            /* increase when config_t changes */
+#define CONFIG_VERSION  2U            /* increase when config_t changes */
 
 #define PARAM(field, unit, min, max, def) \
   { #field, unit, offsetof(config_t, field), min, max, def }

@@ -43,6 +43,8 @@ static struct
   uint8_t     speed_kmh;
   uint32_t    speed_time_ms;
   obd_stats_t stats;
+  bool        simulated;
+  uint8_t     simulated_kmh;
 } obd;
 
 static bool obd_send_speed_request(void);
@@ -106,6 +108,19 @@ void obd_poll(uint32_t now_ms)
 
 bool obd_get_speed(uint8_t *speed_kmh, uint32_t *age_ms)
 {
+  if (obd.simulated)
+  {
+    if (speed_kmh != NULL)
+    {
+      *speed_kmh = obd.simulated_kmh;
+    }
+    if (age_ms != NULL)
+    {
+      *age_ms = 0U;
+    }
+    return true;
+  }
+
   if (speed_kmh != NULL)
   {
     *speed_kmh = obd.speed_kmh;
@@ -120,6 +135,22 @@ bool obd_get_speed(uint8_t *speed_kmh, uint32_t *age_ms)
 void obd_get_stats(obd_stats_t *stats)
 {
   *stats = obd.stats;
+}
+
+void obd_simulate_speed(uint8_t speed_kmh)
+{
+  obd.simulated_kmh = speed_kmh;
+  obd.simulated = true;
+}
+
+void obd_simulate_speed_off(void)
+{
+  obd.simulated = false;
+}
+
+bool obd_speed_is_simulated(void)
+{
+  return obd.simulated;
 }
 
 static bool obd_send_speed_request(void)

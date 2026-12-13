@@ -32,4 +32,12 @@ bool obd_get_speed(uint8_t *speed_kmh, uint32_t *age_ms);
 
 void obd_get_stats(obd_stats_t *stats);
 
+/**
+  * Bench test: obd_get_speed() returns speed_kmh (always fresh) instead of the CAN value.
+  * Requests on CAN keep running. Not saved; cleared by obd_simulate_speed_off() or reset.
+  */
+void obd_simulate_speed(uint8_t speed_kmh);
+void obd_simulate_speed_off(void);
+bool obd_speed_is_simulated(void);
+
 #endif /* OBD_H */

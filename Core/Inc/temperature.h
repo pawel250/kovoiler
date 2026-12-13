@@ -25,6 +25,14 @@ void temperature_poll(uint32_t now_ms);
   */
 bool temperature_get(int32_t *celsius_x10);
 
+/**
+  * Bench test: temperature_get() returns celsius_x10 instead of the sensor value
+  * (temp_offset_c is not applied). Not saved; cleared by temperature_simulate_off() or reset.
+  */
+void temperature_simulate(int32_t celsius_x10);
+void temperature_simulate_off(void);
+bool temperature_is_simulated(void);
+
 /** Text like "-3.5" or "21.0" for a value in tenths of a degree. */
 void temperature_format(int32_t celsius_x10, char *buffer, uint32_t size);
 

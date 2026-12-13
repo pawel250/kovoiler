@@ -36,6 +36,8 @@ static struct
   bool     valid;
   int32_t  filtered_x10;     /* without offset */
   uint32_t last_measurement_ms;
+  bool     simulated;
+  int32_t  simulated_x10;
 } temperature;
 
 static void adc_set_clock(void);
@@ -88,8 +90,30 @@ void temperature_poll(uint32_t now_ms)
 
 bool temperature_get(int32_t *celsius_x10)
 {
+  if (temperature.simulated)
+  {
+    *celsius_x10 = temperature.simulated_x10;
+    return true;
+  }
+
   *celsius_x10 = temperature.filtered_x10 + (config_get()->temp_offset_c * 10);
   return temperature.valid;
+}
+
+void temperature_simulate(int32_t celsius_x10)
+{
+  temperature.simulated_x10 = celsius_x10;
+  temperature.simulated = true;
+}
+
+void temperature_simulate_off(void)
+{
+  temperature.simulated = false;
+}
+
+bool temperature_is_simulated(void)
+{
+  return temperature.simulated;
 }
 
 int32_t temperature_adc_to_celsius_x10(uint32_t adc_raw)
