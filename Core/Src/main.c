@@ -16,6 +16,8 @@
   *   temperature.c - internal temperature sensor (ADC1)
   *   watchdog.c - IWDG, resets the MCU if the main loop hangs
   *   obd.c     - OBD-II vehicle speed
+  *   vehicle_data.c - battery voltage and odometer from broadcast CAN frames
+  *   can_monitor.c - CAN sniffer (listen-only), finds frames changed by handlebar buttons
   ******************************************************************************
   */
 #include "main.h"
@@ -24,6 +26,7 @@
 #include "valve.h"
 #include "serial.h"
 #include "obd.h"
+#include "can_monitor.h"
 #include "oiler.h"
 #include "temperature.h"
 #include "watchdog.h"
@@ -65,6 +68,7 @@ int main(void)
     uint32_t now = HAL_GetTick();
 
     obd_poll(now);
+    can_monitor_poll(now);
     temperature_poll(now);
     oiler_poll(now);
     watchdog_refresh();

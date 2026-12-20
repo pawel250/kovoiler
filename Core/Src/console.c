@@ -6,12 +6,14 @@
   */
 #include "console.h"
 #include "can_bus.h"
+#include "can_monitor.h"
 #include "config.h"
 #include "obd.h"
 #include "oiler.h"
 #include "serial.h"
 #include "temperature.h"
 #include "valve.h"
+#include "vehicle_data.h"
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -39,6 +41,8 @@ static void cmd_defaults(int argc, char *argv[]);
 static void cmd_status(int argc, char *argv[]);
 static void cmd_prime(int argc, char *argv[]);
 static void cmd_sim(int argc, char *argv[]);
+static void cmd_can(int argc, char *argv[]);
+static void cmd_obd(int argc, char *argv[]);
 
 static const command_t commands[] =
 {
@@ -50,6 +54,8 @@ static const command_t commands[] =
   { "status",   "status                current readings",                cmd_status   },
   { "prime",    "prime <ms>            open the valve (test, filling the oil line)", cmd_prime    },
   { "sim",      "sim <speed|temp> <v|off>  force a reading (bench test)",  cmd_sim      },
+  { "obd",      "obd <pid>             ask one OBD-II PID (hex), e.g. obd 0, obd 5", cmd_obd },
+  { "can",      "can [on|off|ids|clear|learn [s]|watch [id]|dump [id]]  CAN monitor", cmd_can },
 };
 
 #define COMMAND_COUNT  (sizeof(commands) / sizeof(commands[0]))
@@ -62,6 +68,7 @@ static void handle_char(char c);
 static void execute_line(char *text);
 static int  split_arguments(char *text, char *argv[], int max_args);
 static bool parse_int(const char *text, int32_t *value);
+static bool parse_can_id(const char *text, uint32_t *key);
 static void print_param(const config_param_t *param);
 
 void console_init(void)
@@ -77,8 +84,22 @@ void console_poll(void)
 
   while (serial_read_char(&c))
   {
+    if (can_monitor_is_busy())
+    {
+      /* any key stops learn/watch/dump; the key itself is not a command */
+      can_monitor_stop_output();
+      serial_write("\r\nStopped\r\n");
+      console_prompt();
+      continue;
+    }
     handle_char(c);
   }
+}
+
+void console_prompt(void)
+{
+  line_length = 0U;
+  serial_write(PROMPT);
 }
 
 static void handle_char(char c)
@@ -97,7 +118,10 @@ static void handle_char(char c)
     line[line_length] = '\0';
     execute_line(line);
     line_length = 0U;
-    serial_write(PROMPT);
+    if (!can_monitor_is_busy())
+    {
+      serial_write(PROMPT);   /* otherwise printed when learn/watch/dump ends */
+    }
   }
   else if ((c == CHAR_BACKSPACE) || (c == CHAR_DELETE))
   {
@@ -154,6 +178,27 @@ static int split_arguments(char *text, char *argv[], int max_args)
     word = strtok(NULL, " \t");
   }
   return argc;
+}
+
+/*
+ * CAN ID in hex, with or without 0x. Above 0x7FF it is taken as a 29-bit extended ID.
+ * The result is the monitor key (see can_monitor.c: extended IDs have bit 31 set).
+ */
+static bool parse_can_id(const char *text, uint32_t *key)
+{
+  char *end;
+  unsigned long number;
+
+  errno = 0;
+  number = strtoul(text, &end, 16);
+
+  if ((end == text) || (*end != '\0') || (errno == ERANGE) || (number > 0x1FFFFFFFUL) || (text[0] == '-'))
+  {
+    return false;
+  }
+
+  *key = (number > 0x7FFUL) ? ((uint32_t)number | 0x80000000U) : (uint32_t)number;
+  return true;
 }
 
 /* Whole decimal number, optionally negative, that fits in int32_t. */
@@ -272,6 +317,9 @@ static void cmd_status(int argc, char *argv[])
   char temperature_text[12];
   oiler_status_t oiler_status;
   valve_stats_t valve_stats;
+  uint32_t volts_x10;
+  uint32_t odometer_km;
+  uint32_t odometer_raw;
 
   (void)argc;
   (void)argv;
@@ -309,6 +357,26 @@ static void cmd_status(int argc, char *argv[])
     serial_write("Temp:  no data\r\n");
   }
 
+  if (vehicle_data_get_voltage(&volts_x10))
+  {
+    serial_printf("Battery: %lu.%lu V (CAN 0x103)\r\n", (unsigned long)(volts_x10 / 10U),
+                  (unsigned long)(volts_x10 % 10U));
+  }
+  else
+  {
+    serial_write("Battery: no data\r\n");
+  }
+
+  if (vehicle_data_get_odometer(&odometer_km, &odometer_raw))
+  {
+    serial_printf("Odometer: %lu km (CAN 0x351 raw 0x%06lX)\r\n", (unsigned long)odometer_km,
+                  (unsigned long)odometer_raw);
+  }
+  else
+  {
+    serial_write("Odometer: no data\r\n");
+  }
+
   oiler_get_status(&oiler_status);
   valve_get_stats(&valve_stats);
   serial_printf("Oiler: %lu / %ld m to next dose%s, doses %lu, last %lu ms\r\n",
@@ -325,10 +393,12 @@ static void cmd_status(int argc, char *argv[])
                 (unsigned long)obd_stats.timeouts, (unsigned long)obd_stats.send_errors);
 
   can_bus_get_status(&can);
-  serial_printf("CAN:   %s, TEC %u, REC %u, lost frames %lu\r\n",
+  serial_printf("CAN:   %s%s, TEC %u, REC %u, frames %lu, lost %lu, FIFO overruns %lu\r\n",
                 can.bus_off ? "BUS-OFF" : (can.error_passive ? "error passive" : "error active"),
+                can.listen_only ? ", LISTEN-ONLY (monitor)" : "",
                 (unsigned int)can.tx_error_count, (unsigned int)can.rx_error_count,
-                (unsigned long)can.rx_frames_lost);
+                (unsigned long)can.rx_frames, (unsigned long)can.rx_frames_lost,
+                (unsigned long)can.rx_fifo_overruns);
 }
 
 static void cmd_prime(int argc, char *argv[])
@@ -415,4 +485,121 @@ static void cmd_sim(int argc, char *argv[])
   serial_printf("Simulation: speed %s, temperature %s\r\n",
                 obd_speed_is_simulated() ? "ON" : "off",
                 temperature_is_simulated() ? "ON" : "off");
+}
+
+#define CAN_LEARN_DEFAULT_S  5
+#define CAN_LEARN_MAX_S      60
+
+/*
+ * can                    monitor status
+ * can on | off           listen-only monitor on / back to OBD
+ * can ids                table of IDs
+ * can clear              forget IDs and noise masks
+ * can learn [s]          learn noise bits (default 5 s)
+ * can watch [id]         print changes (all IDs or one, hex)
+ * can dump [id]          print every frame, candump log format
+ */
+static void cmd_can(int argc, char *argv[])
+{
+  int32_t seconds = CAN_LEARN_DEFAULT_S;
+  uint32_t key = CAN_MONITOR_ANY_ID;
+
+  if (argc == 1)
+  {
+    can_monitor_status_t mon;
+    can_bus_status_t can;
+
+    can_monitor_get_status(&mon);
+    can_bus_get_status(&can);
+    serial_printf("Monitor: %s, %lu frames/s, %lu IDs%s, noise %s\r\n",
+                  mon.active ? "ON (listen-only)" : "off",
+                  (unsigned long)mon.frames_per_s, (unsigned long)mon.ids,
+                  mon.table_full ? " (table full)" : "",
+                  mon.learned ? "learned" : "not learned");
+    serial_printf("CAN:     %s, REC %u, frames %lu, lost %lu, FIFO overruns %lu\r\n",
+                  can.bus_off ? "BUS-OFF" : (can.error_passive ? "error passive" : "error active"),
+                  (unsigned int)can.rx_error_count, (unsigned long)can.rx_frames,
+                  (unsigned long)can.rx_frames_lost, (unsigned long)can.rx_fifo_overruns);
+    return;
+  }
+
+  if ((argc == 2) && (strcmp(argv[1], "on") == 0))
+  {
+    can_monitor_start();
+  }
+  else if ((argc == 2) && (strcmp(argv[1], "off") == 0))
+  {
+    can_monitor_stop();
+  }
+  else if ((argc == 2) && (strcmp(argv[1], "ids") == 0))
+  {
+    can_monitor_print_ids();
+  }
+  else if ((argc == 2) && (strcmp(argv[1], "clear") == 0))
+  {
+    can_monitor_clear();
+    serial_write("IDs and noise masks cleared\r\n");
+  }
+  else if (((argc == 2) || (argc == 3)) && (strcmp(argv[1], "learn") == 0))
+  {
+    if ((argc == 3) &&
+        (!parse_int(argv[2], &seconds) || (seconds < 1) || (seconds > CAN_LEARN_MAX_S)))
+    {
+      serial_printf("Error: learn 1 .. %d s\r\n", CAN_LEARN_MAX_S);
+      return;
+    }
+    can_monitor_learn((uint32_t)seconds);
+  }
+  else if (((argc == 2) || (argc == 3)) &&
+           ((strcmp(argv[1], "watch") == 0) || (strcmp(argv[1], "dump") == 0)))
+  {
+    if ((argc == 3) && !parse_can_id(argv[2], &key))
+    {
+      serial_printf("Error: '%s' is not a CAN ID (hex, e.g. 2A0 or 0x18FF1234)\r\n", argv[2]);
+      return;
+    }
+    if (strcmp(argv[1], "watch") == 0)
+    {
+      can_monitor_watch(key);
+    }
+    else
+    {
+      can_monitor_dump(key);
+    }
+  }
+  else
+  {
+    serial_write("Usage: can [on|off|ids|clear|learn [s]|watch [id]|dump [id]]\r\n");
+  }
+}
+
+/*
+ * obd <pid>   one request of service 01, PID in hex; the answer is printed by obd.c
+ *             obd 0 / 20 / 40 / 60 list the supported PIDs
+ */
+static void cmd_obd(int argc, char *argv[])
+{
+  char *end;
+  unsigned long pid;
+
+  if (argc != 2)
+  {
+    serial_write("Usage: obd <pid>  (hex, e.g. obd 0, obd 5, obd 46)\r\n");
+    return;
+  }
+
+  errno = 0;
+  pid = strtoul(argv[1], &end, 16);
+  if ((end == argv[1]) || (*end != '\0') || (errno == ERANGE) || (pid > 0xFFUL) || (argv[1][0] == '-'))
+  {
+    serial_printf("Error: '%s' is not a PID 00..FF (hex)\r\n", argv[1]);
+    return;
+  }
+
+  if (!obd_query_pid((uint8_t)pid))
+  {
+    serial_write("Error: CAN monitor is on (listen-only), use 'can off' first\r\n");
+    return;
+  }
+  serial_printf("Asking PID %02lX...\r\n", pid);
 }

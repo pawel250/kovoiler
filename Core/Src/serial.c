@@ -1,11 +1,16 @@
 /**
   * @file    serial.c
-  * @brief   UART4 (PC10 TX, PC11 RX), 115200 8N1.
+  * @brief   UART4 (PC10 TX, PC11 RX), 1 Mbit/s 8N1.
   *          Pins and clocks are configured in HAL_UART_MspInit (stm32f1xx_hal_msp.c).
   *
   * TX: blocking HAL_UART_Transmit.
   * RX: RXNE interrupt -> ring buffer -> serial_read_char() in the main loop.
-  *     At 115200 bd a byte arrives every 87 us, so RX must not depend on the main loop.
+  *     At 1 Mbit/s a byte arrives every 10 us, so RX must not depend on the main loop,
+  *     and the UART interrupt has a higher priority than CAN (a CAN interrupt that drains
+  *     the FIFO must not delay it long enough for an overrun).
+  *
+  * Baud rate: PCLK1 24 MHz / (16 * 1 Mbit/s) = 1.5 -> BRR mantissa 1, fraction 8/16,
+  * exactly 1 Mbit/s. The USB-UART adapter must support 1 Mbit/s (FT232, CP2102, CH340 do).
   */
 #include "serial.h"
 #include "main.h"
@@ -13,10 +18,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SERIAL_BAUDRATE       115200U
+#define SERIAL_BAUDRATE       1000000U
 #define SERIAL_TX_TIMEOUT_MS  100U
 #define SERIAL_PRINTF_MAX     128U
-#define SERIAL_IRQ_PRIORITY   5U
+#define SERIAL_IRQ_PRIORITY   4U   /* above CAN (5) */
 
 #define RX_BUFFER_SIZE        128U   /* power of two */
 

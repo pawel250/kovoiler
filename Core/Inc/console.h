@@ -8,12 +8,14 @@
   *   set <name> <value>    change a parameter (active at once, not saved)
   *   save                  store parameters in flash
   *   defaults              restore default parameters (not saved)
-  *   status                speed, temperature, oiler, valve, OBD counters, CAN state
+  *   status                speed, temperature, battery, odometer, oiler, valve, OBD counters, CAN state
   *   prime <ms>            open the valve for <ms> (test, filling the oil line)
   *   sim                   show simulation state
   *   sim speed <km/h|off>  bench test: force the speed (not saved)
   *   sim temp <C|off>      bench test: force the temperature (not saved)
   *   sim off               back to real readings
+  *   obd <pid>             ask one OBD-II PID of service 01 (hex), e.g. obd 0 lists supported PIDs
+  *   can ...               CAN monitor, see can_monitor.h
   */
 #ifndef CONSOLE_H
 #define CONSOLE_H
@@ -22,5 +24,8 @@ void console_init(void);
 
 /** Call from the main loop: processes received characters and runs complete commands. */
 void console_poll(void);
+
+/** Print the prompt (e.g. after a CAN monitor learn period ends) and start a new line. */
+void console_prompt(void);
 
 #endif /* CONSOLE_H */

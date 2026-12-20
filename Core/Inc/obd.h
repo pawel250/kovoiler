@@ -33,6 +33,21 @@ bool obd_get_speed(uint8_t *speed_kmh, uint32_t *age_ms);
 void obd_get_stats(obd_stats_t *stats);
 
 /**
+  * Stop / restart the speed requests, used by the CAN monitor (listen-only mode cannot send).
+  * While suspended obd_poll() does nothing and leaves received frames in the CAN queue,
+  * the speed gets old and the oiler pauses.
+  */
+/**
+  * Ask one PID of service 01 (current data) once; the answer is printed on the console
+  * (hex bytes, plus a decoded value for the supported-PID maps 00/20/40/... and a few
+  * known PIDs such as temperatures). Returns false while the CAN monitor is on.
+  */
+bool obd_query_pid(uint8_t pid);
+
+void obd_suspend(void);
+void obd_resume(void);
+
+/**
   * Bench test: obd_get_speed() returns speed_kmh (always fresh) instead of the CAN value.
   * Requests on CAN keep running. Not saved; cleared by obd_simulate_speed_off() or reset.
   */

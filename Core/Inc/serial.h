@@ -1,6 +1,6 @@
 /**
   * @file    serial.h
-  * @brief   UART4 (PC10 TX, PC11 RX), 115200 8N1.
+  * @brief   UART4 (PC10 TX, PC11 RX), 1 Mbit/s 8N1.
   *          TX is blocking, RX is interrupt driven into a ring buffer.
   */
 #ifndef SERIAL_H
