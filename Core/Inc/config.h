@@ -81,6 +81,9 @@ void config_set_defaults(void);
 /** Store the active configuration in flash. */
 config_status_t config_save(void);
 
+/** true if flash holds a valid copy equal to the active configuration (nothing to save). */
+bool config_is_saved(void);
+
 /** Parameter list, e.g. for "get" without a name or for "help". */
 size_t config_param_count(void);
 const config_param_t *config_param_at(size_t index);

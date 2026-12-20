@@ -63,15 +63,27 @@ static const config_param_t *find_param(const char *name);
 static bool values_in_range(const config_t *cfg);
 static uint32_t crc32(const void *data, size_t length);
 
+static bool stored_is_valid(const config_record_t *stored)
+{
+  return (stored->magic == CONFIG_MAGIC) &&
+         (stored->version == CONFIG_VERSION) &&
+         (stored->size == sizeof(config_t)) &&
+         (stored->crc == crc32(stored, offsetof(config_record_t, crc))) &&
+         values_in_range(&stored->values);
+}
+
+bool config_is_saved(void)
+{
+  const config_record_t *stored = (const config_record_t *)_config_flash_start;
+
+  return stored_is_valid(stored) && (memcmp(&stored->values, &config, sizeof(config_t)) == 0);
+}
+
 bool config_init(void)
 {
   const config_record_t *stored = (const config_record_t *)_config_flash_start;
 
-  if ((stored->magic == CONFIG_MAGIC) &&
-      (stored->version == CONFIG_VERSION) &&
-      (stored->size == sizeof(config_t)) &&
-      (stored->crc == crc32(stored, offsetof(config_record_t, crc))) &&
-      values_in_range(&stored->values))
+  if (stored_is_valid(stored))
   {
     config = stored->values;
     return true;

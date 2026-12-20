@@ -18,6 +18,8 @@
   *   obd.c     - OBD-II vehicle speed
   *   vehicle_data.c - battery voltage and odometer from broadcast CAN frames
   *   can_monitor.c - CAN sniffer (listen-only), finds frames changed by handlebar buttons
+  *   bm77.c    - BM77 Bluetooth module on UART5 (PC12 TX, PD2 RX)
+  *   app_link.c - line protocol for the Android app over the BM77
   ******************************************************************************
   */
 #include "main.h"
@@ -30,6 +32,8 @@
 #include "oiler.h"
 #include "temperature.h"
 #include "watchdog.h"
+#include "bm77.h"
+#include "app_link.h"
 
 static void SystemClock_Config(void);
 
@@ -58,6 +62,7 @@ int main(void)
   temperature_init();
   valve_start();
   oiler_init();
+  bm77_init();
 
   serial_write("Kovoiler ready\r\n");
   console_init();
@@ -71,6 +76,8 @@ int main(void)
     can_monitor_poll(now);
     temperature_poll(now);
     oiler_poll(now);
+    bm77_poll(now);
+    app_link_poll(now);
     watchdog_refresh();
     console_poll();
 

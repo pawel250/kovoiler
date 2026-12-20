@@ -5,6 +5,7 @@
   * Characters are echoed. Enter (CR or LF) runs the line, Backspace deletes.
   */
 #include "console.h"
+#include "bm77.h"
 #include "can_bus.h"
 #include "can_monitor.h"
 #include "config.h"
@@ -14,6 +15,7 @@
 #include "temperature.h"
 #include "valve.h"
 #include "vehicle_data.h"
+#include <ctype.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -25,6 +27,7 @@
 
 #define CHAR_BACKSPACE    '\b'
 #define CHAR_DELETE       0x7F
+#define CHAR_CTRL_X       0x18   /* ends "bt bridge" */
 
 typedef struct
 {
@@ -43,6 +46,7 @@ static void cmd_prime(int argc, char *argv[]);
 static void cmd_sim(int argc, char *argv[]);
 static void cmd_can(int argc, char *argv[]);
 static void cmd_obd(int argc, char *argv[]);
+static void cmd_bt(int argc, char *argv[]);
 
 static const command_t commands[] =
 {
@@ -56,11 +60,13 @@ static const command_t commands[] =
   { "sim",      "sim <speed|temp> <v|off>  force a reading (bench test)",  cmd_sim      },
   { "obd",      "obd <pid>|fuel|fuel_start <s>  OBD-II PID (hex) or engine/fuel set (every s)", cmd_obd },
   { "can",      "can [on|off|ids|clear|learn [s]|watch [id]|dump [id]]  CAN monitor", cmd_can },
+  { "bt",       "bt [reset [eeprom]|baud <r>|send <text>|hex <bytes>|cmd <op> [params]|info|mon on|off|bridge]  BM77 Bluetooth", cmd_bt },
 };
 
 #define COMMAND_COUNT  (sizeof(commands) / sizeof(commands[0]))
 
 static char     line[LINE_MAX_LENGTH];
+static char     raw_line[LINE_MAX_LENGTH];   /* the line before it was split, for "bt send/hex/cmd" */
 static uint32_t line_length;
 static char     previous_char;
 
@@ -70,6 +76,8 @@ static int  split_arguments(char *text, char *argv[], int max_args);
 static bool parse_int(const char *text, int32_t *value);
 static bool parse_can_id(const char *text, uint32_t *key);
 static void print_param(const config_param_t *param);
+static const char *text_after_words(int words);
+static int  parse_hex_bytes(const char *text, uint8_t *out, int max);
 
 void console_init(void)
 {
@@ -84,6 +92,20 @@ void console_poll(void)
 
   while (serial_read_char(&c))
   {
+    if (bm77_bridge_active())
+    {
+      if (c == CHAR_CTRL_X)
+      {
+        bm77_set_bridge(false);
+        serial_write("\r\nBridge closed\r\n");
+        console_prompt();
+      }
+      else
+      {
+        bm77_send((const uint8_t *)&c, 1U);
+      }
+      continue;
+    }
     if (can_monitor_is_busy() || obd_is_repeating())
     {
       /* any key stops learn/watch/dump/fuel_start; the key itself is not a command */
@@ -119,7 +141,7 @@ static void handle_char(char c)
     line[line_length] = '\0';
     execute_line(line);
     line_length = 0U;
-    if (!can_monitor_is_busy() && !obd_is_repeating())
+    if (!can_monitor_is_busy() && !obd_is_repeating() && !bm77_bridge_active())
     {
       serial_write(PROMPT);   /* otherwise printed when learn/watch/dump/fuel_start ends */
     }
@@ -148,7 +170,11 @@ static void handle_char(char c)
 static void execute_line(char *text)
 {
   char *argv[MAX_ARGS];
-  const int argc = split_arguments(text, argv, (int)MAX_ARGS);
+  int argc;
+
+  (void)strncpy(raw_line, text, sizeof(raw_line) - 1U);
+  raw_line[sizeof(raw_line) - 1U] = '\0';
+  argc = split_arguments(text, argv, (int)MAX_ARGS);
 
   if (argc == 0)
   {
@@ -647,5 +673,155 @@ static void cmd_obd(int argc, char *argv[])
   else
   {
     serial_printf("Asking %lu PIDs...\r\n", (unsigned long)count);
+  }
+}
+
+/* Text of the raw command line after the first <words> words (spaces/tabs skipped), "" if none. */
+static const char *text_after_words(int words)
+{
+  const char *p = raw_line;
+
+  for (int i = 0; i < words; i++)
+  {
+    while ((*p == ' ') || (*p == '\t'))
+    {
+      p++;
+    }
+    while ((*p != '\0') && (*p != ' ') && (*p != '\t'))
+    {
+      p++;
+    }
+  }
+  while ((*p == ' ') || (*p == '\t'))
+  {
+    p++;
+  }
+  return p;
+}
+
+/* Hex bytes separated by spaces ("AA 00 01 01 FE" or "aa0001"). Returns the count or -1 on error. */
+static int parse_hex_bytes(const char *text, uint8_t *out, int max)
+{
+  int count = 0;
+
+  while (*text != '\0')
+  {
+    if ((*text == ' ') || (*text == '\t'))
+    {
+      text++;
+      continue;
+    }
+    if (!isxdigit((unsigned char)text[0]) || !isxdigit((unsigned char)text[1]) || (count >= max))
+    {
+      return -1;
+    }
+    const char pair[3] = { text[0], text[1], '\0' };
+    out[count++] = (uint8_t)strtoul(pair, NULL, 16);
+    text += 2;
+  }
+  return count;
+}
+
+#define BT_MAX_BYTES  24
+
+/*
+ * bt                    status of UART5 / BM77
+ * bt reset [eeprom]     reset the module (PA0 -> RST_N), normal mode or write EEPROM mode (PC0 -> P20 low)
+ * bt baud <rate>        UART5 baud (nominal BM77 rate, e.g. 115200)
+ * bt send <text>        send text + CR LF (auto pattern: appears on the phone)
+ * bt hex <bytes>        send raw bytes, e.g. bt hex AA 00 01 01 FE
+ * bt cmd <op> [params]  send a manual-pattern packet, length and checksum added, e.g. bt cmd 01
+ * bt info               = bt cmd 01 (Read Local Information: version, BT address)
+ * bt mon on|off         print what the module sends
+ * bt bridge             console <-> BM77 pass-through, Ctrl+X ends
+ */
+static void cmd_bt(int argc, char *argv[])
+{
+  uint8_t bytes[BT_MAX_BYTES];
+  int32_t value;
+  int count;
+
+  if (argc == 1)
+  {
+    bm77_status_t st;
+
+    bm77_get_status(&st);
+    serial_printf("BM77 UART5: %lu baud (UART set to %lu), %s mode, monitor %s\r\n",
+                  (unsigned long)st.nominal_baud, (unsigned long)st.actual_baud,
+                  (st.mode == BM77_MODE_EEPROM) ? "WRITE EEPROM" : "normal", st.monitor ? "on" : "off");
+    serial_printf("  rx %lu bytes, tx %lu bytes, rx errors %lu, dropped %lu\r\n",
+                  (unsigned long)st.rx_bytes, (unsigned long)st.tx_bytes,
+                  (unsigned long)st.rx_errors, (unsigned long)st.rx_dropped);
+    serial_printf("  AA packets: %lu good, %lu bad checksum\r\n",
+                  (unsigned long)st.packets, (unsigned long)st.bad_checksums);
+    return;
+  }
+
+  if ((argc == 2) && (strcmp(argv[1], "reset") == 0))
+  {
+    bm77_reset(BM77_MODE_NORMAL);
+    serial_write("BM77 reset, normal mode\r\n");
+  }
+  else if ((argc == 3) && (strcmp(argv[1], "reset") == 0) && (strcmp(argv[2], "eeprom") == 0))
+  {
+    bm77_reset(BM77_MODE_EEPROM);
+    serial_write("BM77 reset, WRITE EEPROM mode (bt reset = back to normal)\r\n");
+  }
+  else if ((argc == 3) && (strcmp(argv[1], "baud") == 0))
+  {
+    if (!parse_int(argv[2], &value) || (value <= 0) || !bm77_set_baud((uint32_t)value))
+    {
+      serial_write("Error: 9600, 19200, 38400, 57600, 115200, 230400 or 460800\r\n");
+      return;
+    }
+    serial_printf("UART5 baud %ld\r\n", (long)value);
+  }
+  else if ((argc >= 3) && (strcmp(argv[1], "send") == 0))
+  {
+    const char *text = text_after_words(2);
+
+    bm77_send((const uint8_t *)text, strlen(text));
+    bm77_send((const uint8_t *)"\r\n", 2U);
+    serial_printf("Sent %u bytes\r\n", (unsigned int)(strlen(text) + 2U));
+  }
+  else if ((argc >= 3) && (strcmp(argv[1], "hex") == 0))
+  {
+    count = parse_hex_bytes(text_after_words(2), bytes, BT_MAX_BYTES);
+    if (count <= 0)
+    {
+      serial_printf("Error: hex bytes, e.g. bt hex AA 00 01 01 FE (max %d)\r\n", BT_MAX_BYTES);
+      return;
+    }
+    bm77_send(bytes, (size_t)count);
+    serial_printf("Sent %d bytes\r\n", count);
+  }
+  else if ((argc >= 3) && (strcmp(argv[1], "cmd") == 0))
+  {
+    count = parse_hex_bytes(text_after_words(2), bytes, BT_MAX_BYTES);
+    if (count <= 0)
+    {
+      serial_write("Error: bt cmd <opcode> [params], hex, e.g. bt cmd 01\r\n");
+      return;
+    }
+    bm77_send_command(bytes[0], &bytes[1], (size_t)(count - 1));
+  }
+  else if ((argc == 2) && (strcmp(argv[1], "info") == 0))
+  {
+    bm77_send_command(0x01U, NULL, 0U);
+  }
+  else if ((argc == 3) && (strcmp(argv[1], "mon") == 0) &&
+           ((strcmp(argv[2], "on") == 0) || (strcmp(argv[2], "off") == 0)))
+  {
+    bm77_set_monitor(strcmp(argv[2], "on") == 0);
+    serial_printf("BM77 monitor %s\r\n", argv[2]);
+  }
+  else if ((argc == 2) && (strcmp(argv[1], "bridge") == 0))
+  {
+    serial_write("Bridge to BM77, Ctrl+X ends\r\n");
+    bm77_set_bridge(true);
+  }
+  else
+  {
+    serial_write("Usage: bt [reset [eeprom]|baud <r>|send <text>|hex <bytes>|cmd <op> [params]|info|mon on|off|bridge]\r\n");
   }
 }

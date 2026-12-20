@@ -68,6 +68,7 @@ static struct
   uint8_t     query_pid;
   bool        query_answered;
   uint32_t    query_listen_until_ms;
+  obd_answer_handler_t handler;     /* NULL: answers are printed on the console */
 } obd;
 
 static bool obd_send_request(uint8_t pid);
@@ -111,7 +112,14 @@ void obd_poll(uint32_t now_ms)
       obd.query_active = false;
       if (!obd.query_answered)
       {
-        serial_printf("OBD PID %02X: no response\r\n", (unsigned int)obd.waiting_pid);
+        if (obd.handler != NULL)
+        {
+          obd.handler(obd.waiting_pid, OBD_ANSWER_NONE, NULL, 0U);
+        }
+        else
+        {
+          serial_printf("OBD PID %02X: no response\r\n", (unsigned int)obd.waiting_pid);
+        }
       }
     }
     else
@@ -132,12 +140,37 @@ void obd_poll(uint32_t now_ms)
   if ((obd.repeat_period_ms != 0U) && (obd.query_next >= obd.query_count) && !obd.query_active &&
       ((int32_t)(now_ms - obd.repeat_next_ms) >= 0))
   {
-    serial_printf("--- %lu.%03lu s ---\r\n", (unsigned long)(now_ms / 1000U), (unsigned long)(now_ms % 1000U));
+    if (obd.handler == NULL)
+    {
+      serial_printf("--- %lu.%03lu s ---\r\n", (unsigned long)(now_ms / 1000U), (unsigned long)(now_ms % 1000U));
+    }
     obd.query_next = 0U;
     obd.repeat_next_ms += obd.repeat_period_ms;
     if ((int32_t)(now_ms - obd.repeat_next_ms) >= 0)
     {
       obd.repeat_next_ms = now_ms + obd.repeat_period_ms;   /* answers took longer than the period */
+    }
+  }
+
+  /* The speed request goes first: the oiler depends on it, a list of slow or
+     unsupported PIDs must not make the speed reading old. */
+  if (obd.request_due && (obd.state == OBD_IDLE))
+  {
+    obd.request_due = false;
+    if (obd_send_request(OBD_PID_VEHICLE_SPEED))
+    {
+      obd.stats.requests++;
+      obd.waiting_pid = OBD_PID_VEHICLE_SPEED;
+      obd.request_time_ms = now_ms;
+      obd.state = OBD_WAITING_FOR_RESPONSE;
+    }
+    else
+    {
+      obd.stats.send_errors++;
+      if (cfg->log_level >= LOG_INFO)
+      {
+        serial_write("CAN transmit error\r\n");
+      }
     }
   }
 
@@ -156,26 +189,6 @@ void obd_poll(uint32_t now_ms)
     else
     {
       serial_write("OBD: CAN transmit error\r\n");
-    }
-  }
-
-  if (obd.request_due && (obd.state == OBD_IDLE))
-  {
-    obd.request_due = false;
-    if (obd_send_request(OBD_PID_VEHICLE_SPEED))
-    {
-      obd.stats.requests++;
-      obd.waiting_pid = OBD_PID_VEHICLE_SPEED;
-      obd.request_time_ms = now_ms;
-      obd.state = OBD_WAITING_FOR_RESPONSE;
-    }
-    else
-    {
-      obd.stats.send_errors++;
-      if (cfg->log_level >= LOG_INFO)
-      {
-        serial_write("CAN transmit error\r\n");
-      }
     }
   }
 }
@@ -220,6 +233,7 @@ bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw)
 
   obd.repeat_period_ms = 0U;
   obd.query_count = 0U;   /* a running list is replaced */
+  obd.handler = NULL;
   obd.query_raw = raw;
   obd.query_next = 0U;
   for (uint32_t i = 0U; (i < count) && (i < OBD_MAX_QUERY_PIDS); i++)
@@ -245,13 +259,36 @@ bool obd_repeat_start(const uint8_t *pids, uint32_t count, uint32_t period_ms)
 void obd_repeat_stop(void)
 {
   obd.repeat_period_ms = 0U;
+  obd.handler = NULL;
   obd.query_count = 0U;   /* remaining PIDs are not asked, late answers not printed */
   obd.query_next = 0U;
 }
 
 bool obd_is_repeating(void)
 {
-  return obd.repeat_period_ms != 0U;
+  return (obd.repeat_period_ms != 0U) && (obd.handler == NULL);
+}
+
+bool obd_query_start(const uint8_t *pids, uint32_t count, uint32_t period_ms, obd_answer_handler_t handler)
+{
+  if (!obd_query_pids(pids, count, false))
+  {
+    return false;
+  }
+  obd.handler = handler;
+  if (period_ms != 0U)
+  {
+    obd.query_next = obd.query_count;   /* the first round starts from obd_poll() */
+    obd.repeat_next_ms = HAL_GetTick();
+    obd.repeat_period_ms = period_ms;
+  }
+  return true;
+}
+
+bool obd_query_handler_active(obd_answer_handler_t handler)
+{
+  return (handler != NULL) && (obd.handler == handler) &&
+         ((obd.repeat_period_ms != 0U) || (obd.query_next < obd.query_count) || obd.query_active);
 }
 
 void obd_suspend(void)
@@ -325,7 +362,14 @@ static void obd_handle_responses(uint32_t now_ms)
       }
       if (query_listening && (pid == obd.query_pid))
       {
-        obd_print_query_answer(frame.id, pid, data, length, obd.query_raw);
+        if (obd.handler != NULL)
+        {
+          obd.handler(pid, OBD_ANSWER_DATA, data, length);
+        }
+        else
+        {
+          obd_print_query_answer(frame.id, pid, data, length, obd.query_raw);
+        }
         obd.query_answered = true;
       }
       if ((obd.state == OBD_WAITING_FOR_RESPONSE) && (pid == obd.waiting_pid))
@@ -338,8 +382,15 @@ static void obd_handle_responses(uint32_t now_ms)
     {
       if (query_listening)
       {
-        serial_printf("OBD ECU %03lX: refused (reason %02X%s)\r\n", (unsigned long)frame.id,
-                      (unsigned int)reason, (reason == 0x12U) ? ", PID not supported" : "");
+        if (obd.handler != NULL)
+        {
+          obd.handler(obd.query_pid, OBD_ANSWER_REFUSED, &reason, 1U);
+        }
+        else
+        {
+          serial_printf("OBD ECU %03lX: refused (reason %02X%s)\r\n", (unsigned long)frame.id,
+                        (unsigned int)reason, (reason == 0x12U) ? ", PID not supported" : "");
+        }
         obd.query_answered = true;
       }
       if ((obd.state == OBD_WAITING_FOR_RESPONSE) && obd.query_active)

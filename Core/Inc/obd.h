@@ -51,7 +51,28 @@ bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw);
   */
 bool obd_repeat_start(const uint8_t *pids, uint32_t count, uint32_t period_ms);
 void obd_repeat_stop(void);
-bool obd_is_repeating(void);
+bool obd_is_repeating(void);   /* console repeat only ("obd fuel_start") */
+
+/** What happened to one PID asked with a handler (see obd_query_start()). */
+typedef enum
+{
+  OBD_ANSWER_DATA,        /* positive response: data / length are the bytes after the PID */
+  OBD_ANSWER_NONE,        /* no response within obd_timeout_ms */
+  OBD_ANSWER_REFUSED      /* negative response: data[0] is the reason code */
+} obd_answer_t;
+
+typedef void (*obd_answer_handler_t)(uint8_t pid, obd_answer_t kind, const uint8_t *data, uint8_t length);
+
+/**
+  * Like obd_query_pids() / obd_repeat_start(), but every answer goes to the handler instead of
+  * the console (used by the phone app link). period_ms 0 = ask once. A running list
+  * (console or handler) is replaced. obd_repeat_stop() ends it.
+  * Returns false while the CAN monitor is on.
+  */
+bool obd_query_start(const uint8_t *pids, uint32_t count, uint32_t period_ms, obd_answer_handler_t handler);
+
+/** true while a list started with obd_query_start() and this handler is running. */
+bool obd_query_handler_active(obd_answer_handler_t handler);
 
 void obd_suspend(void);
 void obd_resume(void);
