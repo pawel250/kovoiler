@@ -45,6 +45,14 @@ void obd_get_stats(obd_stats_t *stats);
   */
 bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw);
 
+/**
+  * Ask the PIDs (values only) every period_ms until obd_repeat_stop(); each round starts
+  * with a "--- <time> s ---" line. Returns false while the CAN monitor is on.
+  */
+bool obd_repeat_start(const uint8_t *pids, uint32_t count, uint32_t period_ms);
+void obd_repeat_stop(void);
+bool obd_is_repeating(void);
+
 void obd_suspend(void);
 void obd_resume(void);
 

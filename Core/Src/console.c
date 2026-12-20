@@ -54,7 +54,7 @@ static const command_t commands[] =
   { "status",   "status                current readings",                cmd_status   },
   { "prime",    "prime <ms>            open the valve (test, filling the oil line)", cmd_prime    },
   { "sim",      "sim <speed|temp> <v|off>  force a reading (bench test)",  cmd_sim      },
-  { "obd",      "obd <pid>|fuel        ask OBD-II PID (hex, e.g. obd 0) or engine/fuel set", cmd_obd },
+  { "obd",      "obd <pid>|fuel|fuel_start <s>  OBD-II PID (hex) or engine/fuel set (every s)", cmd_obd },
   { "can",      "can [on|off|ids|clear|learn [s]|watch [id]|dump [id]]  CAN monitor", cmd_can },
 };
 
@@ -84,10 +84,11 @@ void console_poll(void)
 
   while (serial_read_char(&c))
   {
-    if (can_monitor_is_busy())
+    if (can_monitor_is_busy() || obd_is_repeating())
     {
-      /* any key stops learn/watch/dump; the key itself is not a command */
+      /* any key stops learn/watch/dump/fuel_start; the key itself is not a command */
       can_monitor_stop_output();
+      obd_repeat_stop();
       serial_write("\r\nStopped\r\n");
       console_prompt();
       continue;
@@ -118,9 +119,9 @@ static void handle_char(char c)
     line[line_length] = '\0';
     execute_line(line);
     line_length = 0U;
-    if (!can_monitor_is_busy())
+    if (!can_monitor_is_busy() && !obd_is_repeating())
     {
-      serial_write(PROMPT);   /* otherwise printed when learn/watch/dump ends */
+      serial_write(PROMPT);   /* otherwise printed when learn/watch/dump/fuel_start ends */
     }
   }
   else if ((c == CHAR_BACKSPACE) || (c == CHAR_DELETE))
@@ -577,10 +578,13 @@ static void cmd_can(int argc, char *argv[])
  * commanded lambda, fuel trims, coolant temperature */
 static const uint8_t obd_fuel_pids[] = { 0x0C, 0x04, 0x43, 0x0B, 0x11, 0x0E, 0x44, 0x06, 0x07, 0x05 };
 
+#define OBD_REPEAT_MAX_S  3600
+
 /*
- * obd <pid>   one request of service 01, PID in hex; the answer is printed by obd.c
- *             obd 0 / 20 / 40 / 60 list the supported PIDs
- * obd fuel    the PIDs above, one after another
+ * obd <pid>            one request of service 01, PID in hex; the answer is printed by obd.c
+ *                      obd 0 / 20 / 40 / 60 list the supported PIDs
+ * obd fuel             the PIDs above, one after another
+ * obd fuel_start <s>   the same every s seconds, any key stops
  */
 static void cmd_obd(int argc, char *argv[])
 {
@@ -590,9 +594,27 @@ static void cmd_obd(int argc, char *argv[])
   const uint8_t *pids = &single;
   uint32_t count = 1U;
 
+  if ((argc == 3) && (strcmp(argv[1], "fuel_start") == 0))
+  {
+    int32_t seconds;
+
+    if (!parse_int(argv[2], &seconds) || (seconds < 1) || (seconds > OBD_REPEAT_MAX_S))
+    {
+      serial_printf("Error: interval 1 .. %d s\r\n", OBD_REPEAT_MAX_S);
+      return;
+    }
+    if (!obd_repeat_start(obd_fuel_pids, sizeof(obd_fuel_pids), (uint32_t)seconds * 1000U))
+    {
+      serial_write("Error: CAN monitor is on (listen-only), use 'can off' first\r\n");
+      return;
+    }
+    serial_printf("Engine/fuel values every %ld s (any key stops)\r\n", (long)seconds);
+    return;
+  }
+
   if (argc != 2)
   {
-    serial_write("Usage: obd <pid> | obd fuel  (pid hex, e.g. obd 0, obd 5, obd 46)\r\n");
+    serial_write("Usage: obd <pid> | obd fuel | obd fuel_start <s>  (pid hex, e.g. obd 0, obd 5)\r\n");
     return;
   }
 

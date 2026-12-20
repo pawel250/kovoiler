@@ -22,6 +22,7 @@
 #include "serial.h"
 #include "stm32f1xx_hal.h"
 #include "vehicle_data.h"
+#include <stdarg.h>
 #include <stdio.h>
 
 #define OBD_REQUEST_ID              0x7DFU
@@ -62,6 +63,8 @@ static struct
   uint32_t    query_next;           /* index of the next PID to ask */
   bool        query_active;         /* the request in progress is a query */
   bool        query_raw;            /* print the bytes too, not only the value */
+  uint32_t    repeat_period_ms;     /* obd_repeat_start(): ask the list again; 0 = off */
+  uint32_t    repeat_next_ms;
   uint8_t     query_pid;
   bool        query_answered;
   uint32_t    query_listen_until_ms;
@@ -72,6 +75,8 @@ static void obd_handle_responses(uint32_t now_ms);
 static bool obd_parse_response(const can_frame_t *frame, uint8_t *pid, const uint8_t **data, uint8_t *length);
 static bool obd_parse_negative(const can_frame_t *frame, uint8_t *reason);
 static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *data, uint8_t length, bool raw);
+static void print_value(const char *indent, const char *label, const char *format, ...)
+  __attribute__((format(printf, 3, 4)));
 
 void obd_init(void)
 {
@@ -122,6 +127,18 @@ void obd_poll(uint32_t now_ms)
   if (periodic_timer_elapsed())
   {
     obd.request_due = true;
+  }
+
+  if ((obd.repeat_period_ms != 0U) && (obd.query_next >= obd.query_count) && !obd.query_active &&
+      ((int32_t)(now_ms - obd.repeat_next_ms) >= 0))
+  {
+    serial_printf("--- %lu.%03lu s ---\r\n", (unsigned long)(now_ms / 1000U), (unsigned long)(now_ms % 1000U));
+    obd.query_next = 0U;
+    obd.repeat_next_ms += obd.repeat_period_ms;
+    if ((int32_t)(now_ms - obd.repeat_next_ms) >= 0)
+    {
+      obd.repeat_next_ms = now_ms + obd.repeat_period_ms;   /* answers took longer than the period */
+    }
   }
 
   if ((obd.query_next < obd.query_count) && (obd.state == OBD_IDLE))
@@ -201,6 +218,7 @@ bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw)
     return false;
   }
 
+  obd.repeat_period_ms = 0U;
   obd.query_count = 0U;   /* a running list is replaced */
   obd.query_raw = raw;
   obd.query_next = 0U;
@@ -212,8 +230,33 @@ bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw)
   return true;
 }
 
+bool obd_repeat_start(const uint8_t *pids, uint32_t count, uint32_t period_ms)
+{
+  if (!obd_query_pids(pids, count, false))
+  {
+    return false;
+  }
+  obd.query_next = obd.query_count;   /* the first round starts from obd_poll() */
+  obd.repeat_next_ms = HAL_GetTick();
+  obd.repeat_period_ms = period_ms;
+  return true;
+}
+
+void obd_repeat_stop(void)
+{
+  obd.repeat_period_ms = 0U;
+  obd.query_count = 0U;   /* remaining PIDs are not asked, late answers not printed */
+  obd.query_next = 0U;
+}
+
+bool obd_is_repeating(void)
+{
+  return obd.repeat_period_ms != 0U;
+}
+
 void obd_suspend(void)
 {
+  obd_repeat_stop();
   obd.suspended = true;
   obd.state = OBD_IDLE;
 }
@@ -222,6 +265,7 @@ void obd_resume(void)
 {
   obd.suspended = false;
   obd.state = OBD_IDLE;
+  obd.query_active = false;
   obd.request_due = true;
 }
 
@@ -359,6 +403,19 @@ static bool obd_parse_negative(const can_frame_t *frame, uint8_t *reason)
   return true;
 }
 
+/* "<indent><label padded to 28>\t<value>": the values start in one column */
+static void print_value(const char *indent, const char *label, const char *format, ...)
+{
+  char value[48];
+  va_list args;
+
+  va_start(args, format);
+  (void)vsnprintf(value, sizeof(value), format, args);
+  va_end(args);
+
+  serial_printf("%s%-28s\t%s", indent, label, value);
+}
+
 static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *data, uint8_t length, bool raw)
 {
   char line[112];
@@ -397,42 +454,42 @@ static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *
   switch (pid)
   {
     case 0x05U:
-      serial_printf("%scoolant temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      print_value(indent, "coolant temperature", "%d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x0FU:
-      serial_printf("%sintake air temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      print_value(indent, "intake air temperature", "%d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x46U:
-      serial_printf("%sambient air temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      print_value(indent, "ambient air temperature", "%d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x5CU:
-      serial_printf("%sengine oil temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      print_value(indent, "engine oil temperature", "%d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x0DU:
-      serial_printf("%svehicle speed %u km/h\r\n", indent, (unsigned int)data[0]);
+      print_value(indent, "vehicle speed", "%u km/h\r\n", (unsigned int)data[0]);
       break;
     case 0x0CU:
       if (length >= 2U)
       {
-        serial_printf("%sengine speed %u rpm\r\n", indent, (unsigned int)((((uint32_t)data[0] << 8) | data[1]) / 4U));
+        print_value(indent, "engine speed", "%u rpm\r\n", (unsigned int)((((uint32_t)data[0] << 8) | data[1]) / 4U));
       }
       break;
     case 0x04U:
-      serial_printf("%scalculated engine load %lu %%\r\n", indent, (unsigned long)((data[0] * 100U + 127U) / 255U));
+      print_value(indent, "calculated engine load", "%lu %%\r\n", (unsigned long)((data[0] * 100U + 127U) / 255U));
       break;
     case 0x06U:
     case 0x07U:
-      serial_printf("%s%s fuel trim %d %%\r\n", indent, (pid == 0x06U) ? "short term" : "long term",
-                    (((int)data[0] - 128) * 100) / 128);
+      print_value(indent, (pid == 0x06U) ? "short term fuel trim" : "long term fuel trim",
+                  "%d %%\r\n", (((int)data[0] - 128) * 100) / 128);
       break;
     case 0x0BU:
-      serial_printf("%sintake manifold pressure %u kPa\r\n", indent, (unsigned int)data[0]);
+      print_value(indent, "intake manifold pressure", "%u kPa\r\n", (unsigned int)data[0]);
       break;
     case 0x0EU:
     {
       const int half_degrees = (int)data[0] - 128;   /* A / 2 - 64 degrees */
       const int magnitude = (half_degrees < 0) ? -half_degrees : half_degrees;
-      serial_printf("%signition timing advance %s%d.%d deg\r\n", indent, (half_degrees < 0) ? "-" : "",
+      print_value(indent, "ignition timing advance", "%s%d.%d deg\r\n", (half_degrees < 0) ? "-" : "",
                     magnitude / 2, (magnitude % 2) * 5);
     }
       break;
@@ -440,26 +497,26 @@ static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *
     case 0x45U:
     case 0x47U:
     case 0x4CU:
-      serial_printf("%sthrottle %lu %%\r\n", indent, (unsigned long)((data[0] * 100U + 127U) / 255U));
+      print_value(indent, "throttle", "%lu %%\r\n", (unsigned long)((data[0] * 100U + 127U) / 255U));
       break;
     case 0x1FU:
       if (length >= 2U)
       {
-        serial_printf("%srun time since start %lu s\r\n", indent, (unsigned long)(((uint32_t)data[0] << 8) | data[1]));
+        print_value(indent, "run time since start", "%lu s\r\n", (unsigned long)(((uint32_t)data[0] << 8) | data[1]));
       }
       break;
     case 0x21U:
     case 0x31U:
       if (length >= 2U)
       {
-        serial_printf("%sdistance %s %lu km\r\n", indent, (pid == 0x21U) ? "with MIL on" : "since codes cleared",
+        print_value(indent, (pid == 0x21U) ? "distance with MIL on" : "distance since codes cleared", "%lu km\r\n",
                       (unsigned long)(((uint32_t)data[0] << 8) | data[1]));
       }
       break;
     case 0x43U:
       if (length >= 2U)
       {
-        serial_printf("%sabsolute engine load %lu %%\r\n", indent,
+        print_value(indent, "absolute engine load", "%lu %%\r\n",
                       (unsigned long)(((((uint32_t)data[0] << 8) | data[1]) * 100U + 127U) / 255U));
       }
       break;
@@ -467,7 +524,7 @@ static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *
       if (length >= 2U)
       {
         const uint32_t lambda_x1000 = ((((uint32_t)data[0] << 8) | data[1]) * 2000U) / 65536U;
-        serial_printf("%scommanded lambda %lu.%03lu\r\n", indent, (unsigned long)(lambda_x1000 / 1000U),
+        print_value(indent, "commanded lambda", "%lu.%03lu\r\n", (unsigned long)(lambda_x1000 / 1000U),
                       (unsigned long)(lambda_x1000 % 1000U));
       }
       break;
@@ -475,7 +532,7 @@ static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *
       if (length >= 2U)
       {
         const uint32_t mv = ((uint32_t)data[0] << 8) | data[1];
-        serial_printf("%scontrol module voltage %lu.%03lu V\r\n", indent, (unsigned long)(mv / 1000U),
+        print_value(indent, "control module voltage", "%lu.%03lu V\r\n", (unsigned long)(mv / 1000U),
                       (unsigned long)(mv % 1000U));
       }
       break;
