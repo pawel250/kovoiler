@@ -38,11 +38,12 @@ void obd_get_stats(obd_stats_t *stats);
   * the speed gets old and the oiler pauses.
   */
 /**
-  * Ask one PID of service 01 (current data) once; the answer is printed on the console
-  * (hex bytes, plus a decoded value for the supported-PID maps 00/20/40/... and a few
-  * known PIDs such as temperatures). Returns false while the CAN monitor is on.
+  * Ask PIDs of service 01 (current data) once, one after another (at most 16);
+  * the answers are printed on the console (hex bytes if raw, plus a decoded value for the
+  * supported-PID maps 00/20/40/... and known PIDs such as temperatures, load, lambda).
+  * Returns false while the CAN monitor is on.
   */
-bool obd_query_pid(uint8_t pid);
+bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw);
 
 void obd_suspend(void);
 void obd_resume(void);

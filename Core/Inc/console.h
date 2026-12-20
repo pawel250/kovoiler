@@ -15,6 +15,7 @@
   *   sim temp <C|off>      bench test: force the temperature (not saved)
   *   sim off               back to real readings
   *   obd <pid>             ask one OBD-II PID of service 01 (hex), e.g. obd 0 lists supported PIDs
+  *   obd fuel              rpm, load, MAP, throttle, ignition, lambda, fuel trims, coolant
   *   can ...               CAN monitor, see can_monitor.h
   */
 #ifndef CONSOLE_H

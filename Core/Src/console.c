@@ -54,7 +54,7 @@ static const command_t commands[] =
   { "status",   "status                current readings",                cmd_status   },
   { "prime",    "prime <ms>            open the valve (test, filling the oil line)", cmd_prime    },
   { "sim",      "sim <speed|temp> <v|off>  force a reading (bench test)",  cmd_sim      },
-  { "obd",      "obd <pid>             ask one OBD-II PID (hex), e.g. obd 0, obd 5", cmd_obd },
+  { "obd",      "obd <pid>|fuel        ask OBD-II PID (hex, e.g. obd 0) or engine/fuel set", cmd_obd },
   { "can",      "can [on|off|ids|clear|learn [s]|watch [id]|dump [id]]  CAN monitor", cmd_can },
 };
 
@@ -573,33 +573,57 @@ static void cmd_can(int argc, char *argv[])
   }
 }
 
+/* "obd fuel": engine and mixture: rpm, load, manifold pressure, throttle, ignition,
+ * commanded lambda, fuel trims, coolant temperature */
+static const uint8_t obd_fuel_pids[] = { 0x0C, 0x04, 0x43, 0x0B, 0x11, 0x0E, 0x44, 0x06, 0x07, 0x05 };
+
 /*
  * obd <pid>   one request of service 01, PID in hex; the answer is printed by obd.c
  *             obd 0 / 20 / 40 / 60 list the supported PIDs
+ * obd fuel    the PIDs above, one after another
  */
 static void cmd_obd(int argc, char *argv[])
 {
   char *end;
   unsigned long pid;
+  uint8_t single;
+  const uint8_t *pids = &single;
+  uint32_t count = 1U;
 
   if (argc != 2)
   {
-    serial_write("Usage: obd <pid>  (hex, e.g. obd 0, obd 5, obd 46)\r\n");
+    serial_write("Usage: obd <pid> | obd fuel  (pid hex, e.g. obd 0, obd 5, obd 46)\r\n");
     return;
   }
 
-  errno = 0;
-  pid = strtoul(argv[1], &end, 16);
-  if ((end == argv[1]) || (*end != '\0') || (errno == ERANGE) || (pid > 0xFFUL) || (argv[1][0] == '-'))
+  if (strcmp(argv[1], "fuel") == 0)
   {
-    serial_printf("Error: '%s' is not a PID 00..FF (hex)\r\n", argv[1]);
-    return;
+    pids = obd_fuel_pids;
+    count = sizeof(obd_fuel_pids);
+  }
+  else
+  {
+    errno = 0;
+    pid = strtoul(argv[1], &end, 16);
+    if ((end == argv[1]) || (*end != '\0') || (errno == ERANGE) || (pid > 0xFFUL) || (argv[1][0] == '-'))
+    {
+      serial_printf("Error: '%s' is not a PID 00..FF (hex) or 'fuel'\r\n", argv[1]);
+      return;
+    }
+    single = (uint8_t)pid;
   }
 
-  if (!obd_query_pid((uint8_t)pid))
+  if (!obd_query_pids(pids, count, count == 1U))
   {
     serial_write("Error: CAN monitor is on (listen-only), use 'can off' first\r\n");
     return;
   }
-  serial_printf("Asking PID %02lX...\r\n", pid);
+  if (count == 1U)
+  {
+    serial_printf("Asking PID %02X...\r\n", (unsigned int)single);
+  }
+  else
+  {
+    serial_printf("Asking %lu PIDs...\r\n", (unsigned long)count);
+  }
 }

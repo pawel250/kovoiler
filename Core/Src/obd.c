@@ -6,9 +6,10 @@
   * Response: ID 0x7E8..0x7EF (ECU 1..8)          03 41 0D <speed km/h> ...
   * Byte 0 is the ISO 15765-2 single-frame header: upper nibble 0, lower nibble = payload length.
   *
-  * Any other PID of service 01 can be asked once with obd_query_pid() ("obd <pid>" command);
- * that request is sent before the next speed request and every answer to it that arrives
- * within obd_timeout_ms is printed (several ECUs may answer the broadcast request).
+  * Any other PID of service 01 can be asked once with obd_query_pids() ("obd <pid>" and
+ * "obd fuel" commands). The PIDs are asked one after another, before the next speed request;
+ * every answer that arrives within obd_timeout_ms is printed (several ECUs may answer the
+ * broadcast request).
  *
  * Timing: TIM6 ticks every speed_poll_ms and marks a request as due. The request is
   * sent from obd_poll() as soon as no other request is waiting for its response.
@@ -33,6 +34,7 @@
 #define OBD_PID_VEHICLE_SPEED       0x0DU
 #define OBD_NEGATIVE_RESPONSE       0x7FU     /* 7F <service> <reason code> */
 #define OBD_TEMPERATURE_OFFSET      40
+#define OBD_MAX_QUERY_PIDS          16U
 
 #define ISOTP_SINGLE_FRAME          0x0U
 
@@ -55,7 +57,11 @@ static struct
   uint8_t     simulated_kmh;
   bool        suspended;
   uint8_t     waiting_pid;          /* PID of the request in progress */
-  bool        query_due;            /* obd_query_pid() was called */
+  uint8_t     query_list[OBD_MAX_QUERY_PIDS];   /* PIDs asked by obd_query_pids() */
+  uint32_t    query_count;
+  uint32_t    query_next;           /* index of the next PID to ask */
+  bool        query_active;         /* the request in progress is a query */
+  bool        query_raw;            /* print the bytes too, not only the value */
   uint8_t     query_pid;
   bool        query_answered;
   uint32_t    query_listen_until_ms;
@@ -65,7 +71,7 @@ static bool obd_send_request(uint8_t pid);
 static void obd_handle_responses(uint32_t now_ms);
 static bool obd_parse_response(const can_frame_t *frame, uint8_t *pid, const uint8_t **data, uint8_t *length);
 static bool obd_parse_negative(const can_frame_t *frame, uint8_t *reason);
-static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *data, uint8_t length);
+static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *data, uint8_t length, bool raw);
 
 void obd_init(void)
 {
@@ -95,8 +101,9 @@ void obd_poll(uint32_t now_ms)
   {
     can_bus_abort_pending();
     obd.state = OBD_IDLE;
-    if (obd.waiting_pid != OBD_PID_VEHICLE_SPEED)
+    if (obd.query_active)
     {
+      obd.query_active = false;
       if (!obd.query_answered)
       {
         serial_printf("OBD PID %02X: no response\r\n", (unsigned int)obd.waiting_pid);
@@ -117,11 +124,12 @@ void obd_poll(uint32_t now_ms)
     obd.request_due = true;
   }
 
-  if (obd.query_due && (obd.state == OBD_IDLE))
+  if ((obd.query_next < obd.query_count) && (obd.state == OBD_IDLE))
   {
-    obd.query_due = false;
+    obd.query_pid = obd.query_list[obd.query_next++];
     if (obd_send_request(obd.query_pid))
     {
+      obd.query_active = true;
       obd.waiting_pid = obd.query_pid;
       obd.query_answered = false;
       obd.query_listen_until_ms = now_ms + (uint32_t)cfg->obd_timeout_ms;
@@ -186,14 +194,21 @@ void obd_get_stats(obd_stats_t *stats)
   *stats = obd.stats;
 }
 
-bool obd_query_pid(uint8_t pid)
+bool obd_query_pids(const uint8_t *pids, uint32_t count, bool raw)
 {
   if (obd.suspended)
   {
     return false;
   }
-  obd.query_pid = pid;
-  obd.query_due = true;
+
+  obd.query_count = 0U;   /* a running list is replaced */
+  obd.query_raw = raw;
+  obd.query_next = 0U;
+  for (uint32_t i = 0U; (i < count) && (i < OBD_MAX_QUERY_PIDS); i++)
+  {
+    obd.query_list[i] = pids[i];
+  }
+  obd.query_count = (count < OBD_MAX_QUERY_PIDS) ? count : OBD_MAX_QUERY_PIDS;
   return true;
 }
 
@@ -245,7 +260,7 @@ static void obd_handle_responses(uint32_t now_ms)
   const uint8_t *data;
   uint8_t length;
   uint8_t reason;
-  const bool query_listening = (obd.waiting_pid != OBD_PID_VEHICLE_SPEED) &&
+  const bool query_listening = (obd.query_count != 0U) &&
                                ((int32_t)(now_ms - obd.query_listen_until_ms) < 0);
 
   while (can_bus_receive(&frame))
@@ -266,12 +281,13 @@ static void obd_handle_responses(uint32_t now_ms)
       }
       if (query_listening && (pid == obd.query_pid))
       {
-        obd_print_query_answer(frame.id, pid, data, length);
+        obd_print_query_answer(frame.id, pid, data, length, obd.query_raw);
         obd.query_answered = true;
       }
       if ((obd.state == OBD_WAITING_FOR_RESPONSE) && (pid == obd.waiting_pid))
       {
         obd.state = OBD_IDLE;
+        obd.query_active = false;
       }
     }
     else if (obd_parse_negative(&frame, &reason))
@@ -282,9 +298,10 @@ static void obd_handle_responses(uint32_t now_ms)
                       (unsigned int)reason, (reason == 0x12U) ? ", PID not supported" : "");
         obd.query_answered = true;
       }
-      if ((obd.state == OBD_WAITING_FOR_RESPONSE) && (obd.waiting_pid != OBD_PID_VEHICLE_SPEED))
+      if ((obd.state == OBD_WAITING_FOR_RESPONSE) && obd.query_active)
       {
         obd.state = OBD_IDLE;
+        obd.query_active = false;
       }
     }
     else
@@ -342,16 +359,20 @@ static bool obd_parse_negative(const can_frame_t *frame, uint8_t *reason)
   return true;
 }
 
-static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *data, uint8_t length)
+static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *data, uint8_t length, bool raw)
 {
   char line[112];
+  const char *indent = raw ? "  " : "";
   int n = snprintf(line, sizeof(line), "OBD ECU %03lX PID %02X:", (unsigned long)ecu_id, (unsigned int)pid);
 
   for (uint8_t i = 0U; (i < length) && (n < (int)sizeof(line) - 4); i++)
   {
     n += snprintf(&line[n], sizeof(line) - (size_t)n, " %02X", (unsigned int)data[i]);
   }
-  serial_printf("%s\r\n", line);
+  if (raw)
+  {
+    serial_printf("%s\r\n", line);
+  }
 
   /* PIDs 00, 20, 40...: bit 7 of byte A = PID+1 supported ... bit 0 of byte D = PID+32 */
   if (((pid % 0x20U) == 0U) && (length >= 4U))
@@ -376,35 +397,93 @@ static void obd_print_query_answer(uint32_t ecu_id, uint8_t pid, const uint8_t *
   switch (pid)
   {
     case 0x05U:
-      serial_printf("  coolant temperature %d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      serial_printf("%scoolant temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x0FU:
-      serial_printf("  intake air temperature %d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      serial_printf("%sintake air temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x46U:
-      serial_printf("  ambient air temperature %d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      serial_printf("%sambient air temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x5CU:
-      serial_printf("  engine oil temperature %d C\r\n", (int)data[0] - OBD_TEMPERATURE_OFFSET);
+      serial_printf("%sengine oil temperature %d C\r\n", indent, (int)data[0] - OBD_TEMPERATURE_OFFSET);
       break;
     case 0x0DU:
-      serial_printf("  vehicle speed %u km/h\r\n", (unsigned int)data[0]);
+      serial_printf("%svehicle speed %u km/h\r\n", indent, (unsigned int)data[0]);
       break;
     case 0x0CU:
       if (length >= 2U)
       {
-        serial_printf("  engine speed %u rpm\r\n", (unsigned int)((((uint32_t)data[0] << 8) | data[1]) / 4U));
+        serial_printf("%sengine speed %u rpm\r\n", indent, (unsigned int)((((uint32_t)data[0] << 8) | data[1]) / 4U));
+      }
+      break;
+    case 0x04U:
+      serial_printf("%scalculated engine load %lu %%\r\n", indent, (unsigned long)((data[0] * 100U + 127U) / 255U));
+      break;
+    case 0x06U:
+    case 0x07U:
+      serial_printf("%s%s fuel trim %d %%\r\n", indent, (pid == 0x06U) ? "short term" : "long term",
+                    (((int)data[0] - 128) * 100) / 128);
+      break;
+    case 0x0BU:
+      serial_printf("%sintake manifold pressure %u kPa\r\n", indent, (unsigned int)data[0]);
+      break;
+    case 0x0EU:
+    {
+      const int half_degrees = (int)data[0] - 128;   /* A / 2 - 64 degrees */
+      const int magnitude = (half_degrees < 0) ? -half_degrees : half_degrees;
+      serial_printf("%signition timing advance %s%d.%d deg\r\n", indent, (half_degrees < 0) ? "-" : "",
+                    magnitude / 2, (magnitude % 2) * 5);
+    }
+      break;
+    case 0x11U:
+    case 0x45U:
+    case 0x47U:
+    case 0x4CU:
+      serial_printf("%sthrottle %lu %%\r\n", indent, (unsigned long)((data[0] * 100U + 127U) / 255U));
+      break;
+    case 0x1FU:
+      if (length >= 2U)
+      {
+        serial_printf("%srun time since start %lu s\r\n", indent, (unsigned long)(((uint32_t)data[0] << 8) | data[1]));
+      }
+      break;
+    case 0x21U:
+    case 0x31U:
+      if (length >= 2U)
+      {
+        serial_printf("%sdistance %s %lu km\r\n", indent, (pid == 0x21U) ? "with MIL on" : "since codes cleared",
+                      (unsigned long)(((uint32_t)data[0] << 8) | data[1]));
+      }
+      break;
+    case 0x43U:
+      if (length >= 2U)
+      {
+        serial_printf("%sabsolute engine load %lu %%\r\n", indent,
+                      (unsigned long)(((((uint32_t)data[0] << 8) | data[1]) * 100U + 127U) / 255U));
+      }
+      break;
+    case 0x44U:
+      if (length >= 2U)
+      {
+        const uint32_t lambda_x1000 = ((((uint32_t)data[0] << 8) | data[1]) * 2000U) / 65536U;
+        serial_printf("%scommanded lambda %lu.%03lu\r\n", indent, (unsigned long)(lambda_x1000 / 1000U),
+                      (unsigned long)(lambda_x1000 % 1000U));
       }
       break;
     case 0x42U:
       if (length >= 2U)
       {
         const uint32_t mv = ((uint32_t)data[0] << 8) | data[1];
-        serial_printf("  control module voltage %lu.%03lu V\r\n", (unsigned long)(mv / 1000U),
+        serial_printf("%scontrol module voltage %lu.%03lu V\r\n", indent, (unsigned long)(mv / 1000U),
                       (unsigned long)(mv % 1000U));
       }
       break;
     default:
+      if (!raw)
+      {
+        serial_printf("%s\r\n", line);   /* no decoder: show the bytes */
+      }
       break;
   }
 }
