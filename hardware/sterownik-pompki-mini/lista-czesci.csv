@@ -1,0 +1,10 @@
+Oznaczenie;Wartość;Obudowa;Ilość;Uwagi
+Q1;BDW94C;TO-220;1;
+Q2;BC548;TO-92;1;zamiennie BC547 lub BC546
+R1;10 kΩ;SMD 1206;1;
+R2;1 kΩ;SMD 1206;1;0,25 W
+R3;4,7 kΩ;SMD 0805;1;
+R4;10 kΩ;SMD 0805;1;
+D1;SMBJ16A;SMB;1;
+D2;SS34;SMA lub SMB;1;nie SMC
+F1;bezpiecznik 5 A z oprawką na przewód;;1;poza płytką, przy akumulatorze

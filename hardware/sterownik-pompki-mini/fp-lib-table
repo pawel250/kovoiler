@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "sterownik-pompki-mini")(type "KiCad")(uri "${KIPRJMOD}/sterownik-pompki-mini.pretty")(options "")(descr ""))
+)
