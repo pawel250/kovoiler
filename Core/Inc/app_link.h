@@ -18,11 +18,15 @@
   *                                 PID <pid> NEG <reason>       refused by the ECU
   *                                 PIDs hex (max 16), <ms> 0 = ask once, else 500 .. 60000
   *   OBD STOP                   -> OK OBD STOP
-  *   PRIME <ms>                 -> OK PRIME <ms>          | ERR PRIME <reason>
+  *   PUMP <count>               -> OK PUMP <count>        | ERR PUMP <reason>   (strokes, max 250)
+  *   PUMP STOP                  -> OK PUMP STOP
   *   SIM SPEED <km/h|OFF>       -> OK SIM <speed on|off> <temp on|off>
   *   SIM TEMP <C|OFF>
   *   SIM OFF
   *   anything else              -> ERR <command> unknown
+  *
+  * Protocol 2 replaced PRIME <ms> (one long valve opening) with PUMP <count>; the new name
+  * keeps an old app from asking for hundreds of strokes.
   *
   * Safety: a repeating OBD list started by the app is stopped when no line arrives
   * for APP_LINK_TIMEOUT_MS (the app sends STATUS every second, so this means the
@@ -33,7 +37,7 @@
 
 #include <stdint.h>
 
-#define APP_LINK_PROTOCOL     1
+#define APP_LINK_PROTOCOL     2
 #define APP_LINK_TIMEOUT_MS   10000U
 
 /** A byte received from the BM77 (called by bm77_poll()). */

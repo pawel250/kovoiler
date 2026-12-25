@@ -94,7 +94,7 @@ fun DriveScreen(link: LinkManager, onConnect: () -> Unit) {
                 distance = s?.distanceM,
                 dose = s?.doseDistanceM,
                 counting = s?.counting == true,
-                valveOpen = s?.valveOpen == true,
+                pumping = s?.pumpOn == true || (s?.seriesLeft ?: 0) > 0,
                 stale = stale,
             )
         }
@@ -112,10 +112,9 @@ fun DriveScreen(link: LinkManager, onConnect: () -> Unit) {
             Tile("Temp. olejarki", fmt(s?.temperatureC, 1), "°C", stale = stale,
                 badge = if (s?.temperatureSimulated == true) "SYM" else null)
         }
-        item { Tile("Impuls teraz", fmt(s?.pulseNowMs), "ms", stale = stale) }
+        item { Tile("Zużyty olej", fmt(s?.oilUsedMl, 1), "ml", stale = stale, sub = "od włączenia") }
         item {
-            Tile("Dawki", fmt(s?.doses), "", stale = stale,
-                sub = s?.lastPulseMs?.takeIf { it > 0 }?.let { "ostatnia $it ms" })
+            Tile("Dawki", fmt(s?.doses), "", stale = stale, sub = "od włączenia")
         }
         item { Tile("Przebieg", fmt(s?.odometerKm), "km", stale = stale) }
 
@@ -166,9 +165,9 @@ fun DriveScreen(link: LinkManager, onConnect: () -> Unit) {
 
 @Composable
 private fun DoseCard(
-    metersToDose: Int?, distance: Int?, dose: Int?, counting: Boolean, valveOpen: Boolean, stale: Boolean,
+    metersToDose: Int?, distance: Int?, dose: Int?, counting: Boolean, pumping: Boolean, stale: Boolean,
 ) {
-    val border = if (valveOpen) Amber else Color.Transparent
+    val border = if (pumping) Amber else Color.Transparent
     Column(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surface)
@@ -188,11 +187,11 @@ private fun DoseCard(
             }
             Text(
                 when {
-                    valveOpen -> "ZAWÓR OTWARTY"
+                    pumping -> "POMPKA PRACUJE"
                     counting -> "liczy dystans"
                     else -> "pauza (brak prędkości)"
                 },
-                color = when { valveOpen -> Amber; counting -> Good; else -> Warn },
+                color = when { pumping -> Amber; counting -> Good; else -> Warn },
                 style = MaterialTheme.typography.labelLarge,
             )
         }

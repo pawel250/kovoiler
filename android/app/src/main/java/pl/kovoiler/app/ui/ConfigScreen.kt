@@ -1,6 +1,5 @@
 package pl.kovoiler.app.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,11 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -48,13 +42,11 @@ import pl.kovoiler.app.link.Protocol
 private data class ParamText(val group: String, val label: String, val help: String)
 
 private val paramTexts = mapOf(
-    "dose_distance_m" to ParamText("Smarowanie", "Dystans między dawkami", "Co tyle metrów jazdy otwiera się zawór."),
+    "oil_ml_1000km" to ParamText("Smarowanie", "Zużycie oleju na 1000 km", "Więcej = częstsze impulsy pompki. Wielkość jednej dawki jest stała."),
     "min_speed_kmh" to ParamText("Smarowanie", "Minimalna prędkość", "Poniżej tej prędkości dawka czeka (np. w korku)."),
-    "temp_cold_c" to ParamText("Czas impulsu od temperatury", "Temperatura „zimno”", "Poniżej niej impuls = impuls przy zimnie."),
-    "pulse_cold_ms" to ParamText("Czas impulsu od temperatury", "Impuls przy zimnie", "Czas otwarcia zaworu w niskiej temperaturze."),
-    "temp_hot_c" to ParamText("Czas impulsu od temperatury", "Temperatura „ciepło”", "Powyżej niej impuls = impuls przy cieple."),
-    "pulse_hot_ms" to ParamText("Czas impulsu od temperatury", "Impuls przy cieple", "Czas otwarcia zaworu w wysokiej temperaturze."),
-    "pulse_max_ms" to ParamText("Czas impulsu od temperatury", "Impuls maksymalny", "Limit bezpieczeństwa dla każdego otwarcia, także testowego."),
+    "pump_ml_1000p" to ParamText("Pompka", "Wydajność na 1000 impulsów", "Z opisu pompki albo z pomiaru: ml ze 100 impulsów × 10."),
+    "pulse_ms" to ParamText("Pompka", "Czas impulsu", "Musi wystarczyć na pełny skok tłoczka, także przy zimnym, gęstym oleju. Nie zmienia dawki."),
+    "pause_ms" to ParamText("Pompka", "Przerwa przed impulsem", "Czas na powrót tłoczka i zassanie oleju."),
     "speed_poll_ms" to ParamText("OBD", "Okres odczytu prędkości", "Jak często olejarka pyta motocykl o prędkość."),
     "obd_timeout_ms" to ParamText("OBD", "Czas oczekiwania na odpowiedź", "Po tym czasie zapytanie OBD uznaje się za bez odpowiedzi."),
     "temp_period_ms" to ParamText("Temperatura", "Okres pomiaru temperatury", "Jak często mierzona jest temperatura czujnika."),
@@ -62,14 +54,13 @@ private val paramTexts = mapOf(
     "log_level" to ParamText("Inne", "Poziom komunikatów konsoli", "0 błędy, 1 informacje, 2 debug (konsola UART4)."),
 )
 
-private val groupOrder = listOf("Smarowanie", "Czas impulsu od temperatury", "OBD", "Temperatura", "Inne")
+private val groupOrder = listOf("Smarowanie", "Pompka", "OBD", "Temperatura", "Inne")
 
 @Composable
 fun ConfigScreen(link: LinkManager) {
     val info by link.link.collectAsState()
     val params by link.params.collectAsState()
     val saved by link.paramsSaved.collectAsState()
-    val status by link.status.collectAsState()
     var editing by remember { mutableStateOf<ConfigParam?>(null) }
     var confirmDefaults by remember { mutableStateOf(false) }
     val connected = info.state == LinkState.Connected
@@ -110,13 +101,10 @@ fun ConfigScreen(link: LinkManager) {
             }
         }
 
-        val curveParams = listOf("temp_cold_c", "pulse_cold_ms", "temp_hot_c", "pulse_hot_ms", "pulse_max_ms")
-            .mapNotNull { byName[it]?.value }
-        if (curveParams.size == 5) {
-            item {
-                PulseCurve(curveParams[0], curveParams[1], curveParams[2], curveParams[3], curveParams[4],
-                    currentTemp = status?.temperatureC)
-            }
+        val pumpMl = byName["pump_ml_1000p"]?.value
+        val oilMl = byName["oil_ml_1000km"]?.value
+        if (pumpMl != null && oilMl != null && oilMl > 0) {
+            item { DoseSummary(pumpMl, oilMl) }
         }
 
         grouped.forEach { (group, list) ->
@@ -210,67 +198,20 @@ private fun EditDialog(p: ConfigParam, text: ParamText?, onDismiss: () -> Unit, 
     )
 }
 
-/** Wykres czasu impulsu od temperatury, ten sam wzór co w firmware. */
+/** Co wynika z ustawień: jak często pompka robi jeden skok i ile to oleju. */
 @Composable
-private fun PulseCurve(
-    tempCold: Int, pulseCold: Int, tempHot: Int, pulseHot: Int, pulseMax: Int, currentTemp: Double?,
-) {
-    val tMin = minOf(-10, tempCold - 5)
-    val tMax = maxOf(50, tempHot + 10)
-    val points = (tMin..tMax).map { t -> t to pulseMs(t.toDouble(), tempCold, pulseCold, tempHot, pulseHot, pulseMax) }
-    val pMax = (points.maxOf { it.second } * 1.1).coerceAtLeast(100.0)
-    val line = MaterialTheme.colorScheme.primary
-    val grid = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
-    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val nowPulse = currentTemp?.let { pulseMs(it, tempCold, pulseCold, tempHot, pulseHot, pulseMax) }
-
+private fun DoseSummary(pumpMl: Int, oilMl: Int) {
+    val distance = doseDistanceM(pumpMl, oilMl)
     Column(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surface)
             .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("Czas impulsu od temperatury", fontWeight = FontWeight.SemiBold)
+        Text("Jeden impuls pompki co $distance m", fontWeight = FontWeight.SemiBold)
         Text(
-            if (nowPulse != null) "Teraz ${fmt(currentTemp, 1)} °C → ${fmt(nowPulse)} ms"
-            else "Bez odczytu temperatury olejarka używa impulsu „zimno”",
-            style = MaterialTheme.typography.bodySmall, color = labelColor,
+            "Dawka ${fmt(pumpMl / 1000.0, 3)} ml, przy 90 km/h co ${fmt(distance / 25.0)} s. " +
+                "100 ml oleju wystarczy na ok. ${fmt(100_000.0 / oilMl)} km.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(8.dp))
-        Canvas(Modifier.fillMaxWidth().height(160.dp)) {
-            val left = 44f
-            val bottom = size.height - 22f
-            val w = size.width - left - 8f
-            val h = bottom - 6f
-            fun x(t: Double) = left + ((t - tMin) / (tMax - tMin)).toFloat() * w
-            fun y(p: Double) = bottom - (p / pMax).toFloat() * h
-            val paint = android.graphics.Paint().apply {
-                color = android.graphics.Color.argb(200, 169, 177, 187)
-                textSize = 26f
-                isAntiAlias = true
-            }
-            // osie i podpisy
-            for (t in (tMin / 10 * 10)..tMax step 10) {
-                if (t < tMin) continue
-                drawLine(grid, Offset(x(t.toDouble()), 6f), Offset(x(t.toDouble()), bottom))
-                drawContext.canvas.nativeCanvas.drawText("$t°", x(t.toDouble()) - 14f, size.height - 2f, paint)
-            }
-            val step = when { pMax > 4000 -> 1000; pMax > 1500 -> 500; pMax > 600 -> 200; else -> 100 }
-            for (p in 0..pMax.toInt() step step) {
-                drawLine(grid, Offset(left, y(p.toDouble())), Offset(left + w, y(p.toDouble())))
-                drawContext.canvas.nativeCanvas.drawText("$p", 0f, y(p.toDouble()) + 8f, paint)
-            }
-            val path = Path()
-            points.forEachIndexed { i, (t, p) ->
-                if (i == 0) path.moveTo(x(t.toDouble()), y(p)) else path.lineTo(x(t.toDouble()), y(p))
-            }
-            drawPath(path, line, style = Stroke(width = 5f))
-            // punkty zimno / ciepło
-            drawCircle(Color.White, 7f, Offset(x(tempCold.toDouble()), y(pulseMs(tempCold.toDouble(), tempCold, pulseCold, tempHot, pulseHot, pulseMax))))
-            drawCircle(Color.White, 7f, Offset(x(tempHot.toDouble()), y(pulseMs(tempHot.toDouble(), tempCold, pulseCold, tempHot, pulseHot, pulseMax))))
-            if (currentTemp != null && nowPulse != null) {
-                val cx = x(currentTemp.coerceIn(tMin.toDouble(), tMax.toDouble()))
-                drawLine(Good, Offset(cx, 6f), Offset(cx, bottom), strokeWidth = 3f)
-                drawCircle(Good, 10f, Offset(cx, y(nowPulse)))
-            }
-        }
     }
 }

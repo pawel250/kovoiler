@@ -26,7 +26,7 @@ class CsvLogger(private val context: Context) {
             writer = FileWriter(file).also { w ->
                 val header = listOf(
                     "czas", "uptime_ms", "predkosc_kmh", "temp_olejarki_C", "akumulator_V", "przebieg_km",
-                    "m_od_dawki", "dawki", "ostatni_impuls_ms", "impuls_teraz_ms", "zawor",
+                    "m_od_dawki", "dawki", "impulsy_pompki", "olej_ml", "pompka",
                 ) + pids.map { "PID%02X_%s".format(it, ObdPids.info(it).unit.replace("/", "_")) }
                 w.write(header.joinToString(";") + "\n")
             }
@@ -44,7 +44,7 @@ class CsvLogger(private val context: Context) {
         val now = System.currentTimeMillis()
         val cells = listOf(
             time, s.uptimeMs, s.speedKmh, s.temperatureC, s.batteryV, s.odometerKm,
-            s.distanceM, s.doses, s.lastPulseMs, s.pulseNowMs, if (s.valveOpen) 1 else 0,
+            s.distanceM, s.doses, s.pumpStrokes, s.oilUsedMl, if (s.pumpOn) 1 else 0,
         ).map { it?.toString() ?: "" } + pids.map { pid ->
             val v = values[pid]
             val r = v?.result

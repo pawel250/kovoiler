@@ -6,7 +6,7 @@ package pl.kovoiler.app.link
  * olejarka odpowiada liniami zakończonymi "\r\n".
  */
 object Protocol {
-    const val VERSION = 1
+    const val VERSION = 2
 
     // Polecenia wysyłane do olejarki
     const val HELLO = "HELLO"
@@ -17,7 +17,9 @@ object Protocol {
     const val OBD_STOP = "OBD STOP"
 
     fun set(name: String, value: Int) = "SET $name $value"
-    fun prime(ms: Int) = "PRIME $ms"
+    fun pump(strokes: Int) = "PUMP $strokes"
+    const val PUMP_STOP = "PUMP STOP"
+    const val PUMP_MAX_STROKES = 250   // VALVE_MAX_SERIES w firmware
     fun simSpeed(kmh: Int?) = "SIM SPEED ${kmh ?: "OFF"}"
     fun simTemp(celsius: Int?) = "SIM TEMP ${celsius ?: "OFF"}"
     const val SIM_OFF = "SIM OFF"
@@ -116,11 +118,11 @@ data class OilerStatus(
     val doseDistanceM: Int? = null,
     val counting: Boolean = false,
     val doses: Int? = null,
-    val lastPulseMs: Int? = null,
-    val pulseNowMs: Int? = null,
-    val valveOpen: Boolean = false,
-    val valvePulses: Int? = null,
-    val valveOpenTotalMs: Long? = null,
+    val pulseMs: Int? = null,
+    val pumpOn: Boolean = false,
+    val pumpStrokes: Int? = null,
+    val seriesLeft: Int? = null,
+    val oilUsedMl: Double? = null,
     val obdRequests: Long? = null,
     val obdResponses: Long? = null,
     val obdTimeouts: Long? = null,
@@ -145,11 +147,11 @@ data class OilerStatus(
                 doseDistanceM = f["dose"]?.toInt(),
                 counting = f["run"] == 1L,
                 doses = f["doses"]?.toInt(),
-                lastPulseMs = f["last"]?.toInt(),
-                pulseNowMs = f["pulse"]?.toInt(),
-                valveOpen = f["valve"] == 1L,
-                valvePulses = f["pulses"]?.toInt(),
-                valveOpenTotalMs = f["open_ms"],
+                pulseMs = f["pulse"]?.toInt(),
+                pumpOn = f["valve"] == 1L,
+                pumpStrokes = f["pulses"]?.toInt(),
+                seriesLeft = f["left"]?.toInt(),
+                oilUsedMl = f["oil"]?.let { it / 1000.0 },
                 obdRequests = f["obd_req"],
                 obdResponses = f["obd_resp"],
                 obdTimeouts = f["obd_to"],

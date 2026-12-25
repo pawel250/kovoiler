@@ -4,11 +4,11 @@ Interfejs do olejarki przez moduł Bluetooth BM77 (klasyczny SPP).
 
 ## Ekrany
 - **Jazda** – kafelki: metry do następnej dawki, prędkość, akumulator, temperatura olejarki,
-  bieżący czas impulsu, dawki, przebieg oraz wybrane PIDy OBD (odczyt cykliczny 0,5–5 s).
+  zużyty olej, dawki, przebieg oraz wybrane PIDy OBD (odczyt cykliczny 0,5–5 s).
   Opcjonalny zapis przejazdu do CSV (`Android/data/pl.kovoiler.app/files/logs/`).
-- **Konfiguracja** – parametry z `config.c` z zakresami, wykres czasu impulsu od temperatury,
+- **Konfiguracja** – parametry z `config.c` z zakresami, podsumowanie dawkowania (impuls co ile metrów),
   „Zapisz w olejarce” (flash) i „Domyślne”.
-- **Serwis** – otwarcie zaworu (napełnianie przewodu), symulacja prędkości/temperatury,
+- **Serwis** – seria impulsów pompki (zalewanie przewodu, kalibracja), symulacja prędkości/temperatury,
   diagnostyka, pliki CSV, terminal protokołu.
 
 ## Instalacja

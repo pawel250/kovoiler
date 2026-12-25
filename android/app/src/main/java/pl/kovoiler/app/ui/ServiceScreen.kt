@@ -57,7 +57,6 @@ fun ServiceScreen(link: LinkManager, keepScreenOn: Boolean, onKeepScreenOn: (Boo
     val status by link.status.collectAsState()
     val params by link.params.collectAsState()
     val connected = info.state == LinkState.Connected
-    val pulseMax = params.firstOrNull { it.name == "pulse_max_ms" }?.value ?: 3000
     var autoReconnect by remember { mutableStateOf(link.prefs.autoReconnect) }
 
     LazyColumn(
@@ -65,7 +64,18 @@ fun ServiceScreen(link: LinkManager, keepScreenOn: Boolean, onKeepScreenOn: (Boo
         contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { PrimeCard(connected, pulseMax, status?.valveOpen == true) { link.send(Protocol.prime(it)) } }
+        item {
+            fun param(name: String, default: Int) = params.firstOrNull { it.name == name }?.value ?: default
+            PumpCard(
+                connected = connected,
+                strokesLeft = status?.seriesLeft ?: 0,
+                pumpOn = status?.pumpOn == true,
+                mlPer1000 = param("pump_ml_1000p", 22),
+                periodMs = param("pulse_ms", 300) + param("pause_ms", 700),
+                onStart = { link.send(Protocol.pump(it)) },
+                onStop = { link.send(Protocol.PUMP_STOP) },
+            )
+        }
         item {
             SimCard(connected, status?.speedSimulated == true, status?.temperatureSimulated == true,
                 onSpeed = { link.send(Protocol.simSpeed(it)) },
@@ -83,7 +93,7 @@ fun ServiceScreen(link: LinkManager, keepScreenOn: Boolean, onKeepScreenOn: (Boo
                 })
                 InfoRow("Zapytania o prędkość", "${fmt(s?.obdRequests)} / odp. ${fmt(s?.obdResponses)} / brak ${fmt(s?.obdTimeouts)}")
                 InfoRow("Wiek odczytu prędkości", s?.speedAgeMs?.let { "$it ms" } ?: "—")
-                InfoRow("Zawór", "${fmt(s?.valvePulses)} otwarć, razem ${fmt(s?.valveOpenTotalMs)} ms")
+                InfoRow("Pompka", "${fmt(s?.pumpStrokes)} impulsów po ${fmt(s?.pulseMs)} ms, ${fmt(s?.oilUsedMl, 1)} ml")
             }
         }
         item {
@@ -138,28 +148,43 @@ private fun NumberField(value: String, onChange: (String) -> Unit, label: String
 }
 
 @Composable
-private fun PrimeCard(connected: Boolean, pulseMax: Int, valveOpen: Boolean, onPrime: (Int) -> Unit) {
-    var ms by remember { mutableStateOf("500") }
+private fun PumpCard(
+    connected: Boolean, strokesLeft: Int, pumpOn: Boolean, mlPer1000: Int, periodMs: Int,
+    onStart: (Int) -> Unit, onStop: () -> Unit,
+) {
+    var strokes by remember { mutableStateOf("100") }
     var confirm by remember { mutableStateOf(false) }
-    val value = ms.toIntOrNull()
-    val valid = value != null && value in 1..pulseMax
-    Card("Napełnianie przewodu / test zaworu") {
-        Text("Otwiera zawór na podany czas (maks. pulse_max_ms = $pulseMax ms).",
+    val value = strokes.toIntOrNull()
+    val valid = value != null && value in 1..Protocol.PUMP_MAX_STROKES
+    val running = strokesLeft > 0 || pumpOn
+    val estimate = if (valid) {
+        "ok. ${fmt(value * mlPer1000 / 1000.0, 1)} ml w ${fmt(value * periodMs / 1000.0)} s"
+    } else {
+        "1…${Protocol.PUMP_MAX_STROKES} impulsów"
+    }
+    Card("Zalewanie przewodu / kalibracja pompki") {
+        Text("Seria impulsów pompki. Do kalibracji zbierz olej ze 100 impulsów: zmierzone ml × 10 wpisz " +
+            "jako wydajność na 1000 impulsów.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NumberField(ms, { ms = it }, "Czas [ms]", Modifier.weight(1f))
+            NumberField(strokes, { strokes = it }, "Liczba impulsów", Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { confirm = true }, enabled = connected && valid && !valveOpen) {
-                Text(if (valveOpen) "Otwarty…" else "Otwórz zawór")
+            if (running) {
+                Button(onClick = onStop, enabled = connected) { Text("Zatrzymaj") }
+            } else {
+                Button(onClick = { confirm = true }, enabled = connected && valid) { Text("Pompuj") }
             }
         }
+        Text(if (running) "Pompuje, zostało $strokesLeft" else estimate,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (running) Amber else MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (confirm && value != null) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Otworzyć zawór na $value ms?") },
-            text = { Text("Olej popłynie na łańcuch.") },
-            confirmButton = { TextButton(onClick = { confirm = false; onPrime(value) }) { Text("Otwórz") } },
+            title = { Text("Podać $value impulsów?") },
+            text = { Text("Wypłynie $estimate. Jeśli przewód jest zalany, olej poleci na łańcuch.") },
+            confirmButton = { TextButton(onClick = { confirm = false; onStart(value) }) { Text("Pompuj") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Anuluj") } },
         )
     }
@@ -245,7 +270,7 @@ private fun TerminalCard(link: LinkManager, connected: Boolean) {
     }
     Card("Terminal protokołu") {
         Text("Linie wymieniane z olejarką (bez cyklicznego STATUS). Polecenia: HELLO, PARAMS, STATUS, " +
-            "SET, SAVE, DEFAULTS, OBD, PRIME, SIM.",
+            "SET, SAVE, DEFAULTS, OBD, PUMP, SIM.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(
             Modifier.fillMaxWidth().height(220.dp).clip(MaterialTheme.shapes.small)

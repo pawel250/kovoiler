@@ -8,8 +8,8 @@
   *   set <name> <value>    change a parameter (active at once, not saved)
   *   save                  store parameters in flash
   *   defaults              restore default parameters (not saved)
-  *   status                speed, temperature, battery, odometer, oiler, valve, OBD counters, CAN state
-  *   prime <ms>            open the valve for <ms> (test, filling the oil line)
+  *   status                speed, temperature, battery, odometer, oiler, pump, OBD counters, CAN state
+  *   pump <count>|stop     pump strokes (filling the oil line, calibration)
   *   sim                   show simulation state
   *   sim speed <km/h|off>  bench test: force the speed (not saved)
   *   sim temp <C|off>      bench test: force the temperature (not saved)

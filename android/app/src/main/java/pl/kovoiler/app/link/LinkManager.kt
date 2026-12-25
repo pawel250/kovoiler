@@ -252,7 +252,10 @@ class LinkManager(private val context: Context, val prefs: Prefs) {
                     send(Protocol.PARAMS, log = false)
                     _events.tryEmit("Przywrócono wartości domyślne (niezapisane)")
                 }
-                "PRIME" -> _events.tryEmit("Zawór otwarty na ${msg.args.firstOrNull()} ms")
+                "PUMP" -> _events.tryEmit(
+                    if (msg.args.firstOrNull() == "STOP") "Pompka zatrzymana"
+                    else "Pompka: impulsy ${msg.args.firstOrNull()}"
+                )
                 else -> {}
             }
             is Message.Err -> _events.tryEmit("Błąd ${msg.command}: ${msg.text}")

@@ -9,21 +9,9 @@ fun fmt(value: Double?, decimals: Int = 0): String =
 
 fun fmt(value: Number?): String = value?.toString() ?: "—"
 
-/** Ten sam wzór co oiler_pulse_ms() w firmware: krzywa wykładnicza między dwoma punktami. */
-fun pulseMs(
-    celsius: Double,
-    tempCold: Int, pulseCold: Int, tempHot: Int, pulseHot: Int, pulseMax: Int,
-): Double {
-    val p = when {
-        celsius <= tempCold -> pulseCold.toDouble()
-        celsius >= tempHot -> pulseHot.toDouble()
-        else -> {
-            val fraction = (celsius - tempCold) / (tempHot - tempCold)
-            pulseCold * Math.pow(pulseHot.toDouble() / pulseCold, fraction)
-        }
-    }
-    return p.coerceIn(1.0, pulseMax.toDouble())
-}
+/** Ten sam wzór co oiler_dose_distance_m() w firmware: jeden impuls pompki co tyle metrów. */
+fun doseDistanceM(pumpMlPer1000Pulses: Int, oilMlPer1000Km: Int): Int =
+    (pumpMlPer1000Pulses * 1000 + oilMlPer1000Km / 2) / oilMlPer1000Km
 
 fun formatDuration(ms: Long?): String {
     if (ms == null) return "—"

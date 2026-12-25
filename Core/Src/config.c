@@ -13,27 +13,24 @@
 #include <string.h>
 
 #define CONFIG_MAGIC    0x4B4F5643U   /* "KOVC" */
-#define CONFIG_VERSION  4U            /* increase when config_t changes */
+#define CONFIG_VERSION  5U            /* increase when config_t changes */
 
 #define PARAM(field, unit, min, max, def) \
   { #field, unit, offsetof(config_t, field), min, max, def }
 
 static const config_param_t params[] =
 {
-  /* Valve open time: exponential curve (like oil viscosity) between
-     (temp_cold_c, pulse_cold_ms) and (temp_hot_c, pulse_hot_ms), constant outside that range.
-     Defaults: 2000 ms at 0 C and 125 ms at 40 C, which gives 500 ms at 20 C,
-     the same as the measurements of the previous oiler. */
+  /* One pump pulse every pump_ml_1000p * 1000 / oil_ml_1000km metres (see oiler.c).
+     Defaults: 22 ml per 1000 pulses and 22 ml per 1000 km = one pulse every 1000 m.
+     pulse_ms and pause_ms are starting values, not measured yet with this pump and 10W50 oil. */
   /*     field            unit     min     max      default */
   PARAM(speed_poll_ms,    "ms",    100,    10000,   1000),
   PARAM(obd_timeout_ms,   "ms",    100,    10000,   1000),
   PARAM(min_speed_kmh,    "km/h",  0,      100,     10),
-  PARAM(dose_distance_m,  "m",     100,    50000,   1000),
-  PARAM(temp_cold_c,      "C",     -40,    50,      0),
-  PARAM(pulse_cold_ms,    "ms",    10,     10000,   2000),
-  PARAM(temp_hot_c,       "C",     -40,    80,      40),
-  PARAM(pulse_hot_ms,     "ms",    10,     10000,   125),
-  PARAM(pulse_max_ms,     "ms",    10,     10000,   3000),
+  PARAM(oil_ml_1000km,    "ml",    1,      200,     22),
+  PARAM(pump_ml_1000p,    "ml",    1,      200,     22),
+  PARAM(pulse_ms,         "ms",    20,     3000,    300),
+  PARAM(pause_ms,         "ms",    100,    5000,    700),
   PARAM(temp_period_ms,   "ms",    500,    60000,   5000),
   PARAM(temp_offset_c,    "C",     -50,    50,      0),
   PARAM(log_level,        "",      LOG_ERROR, LOG_DEBUG, LOG_INFO),

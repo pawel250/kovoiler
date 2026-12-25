@@ -7,8 +7,8 @@
   * The project is no longer generated with STM32CubeMX; edit this file freely.
   * Application logic lives in separate modules:
   *   config.c  - configuration parameters (get/set, flash storage)
-  *   valve.c   - oil valve PB15 (active high), TIM1 one-pulse
-  *   oiler.c   - when and how long to open the valve
+  *   valve.c   - oil pump output PB15 (active high), TIM1 one-pulse
+  *   oiler.c   - when to make a pump stroke (distance)
   *   serial.c  - UART4 driver
   *   console.c - text commands (get/set/save...)
   *   can_bus.c - CAN2 driver
@@ -41,7 +41,7 @@ int main(void)
 {
   HAL_Init();
 
-  /* Valve first: drive PB15 low before anything else can fail. */
+  /* Pump output first: drive PB15 low before anything else can fail. */
   valve_init();
 
   SystemClock_Config();
@@ -76,6 +76,7 @@ int main(void)
     can_monitor_poll(now);
     temperature_poll(now);
     oiler_poll(now);
+    valve_poll();
     bm77_poll(now);
     app_link_poll(now);
     watchdog_refresh();
@@ -126,7 +127,7 @@ static void SystemClock_Config(void)
 }
 
 /**
-  * @brief  Fatal error: close the valve and stop.
+  * @brief  Fatal error: switch the pump off and stop.
   */
 void Error_Handler(void)
 {

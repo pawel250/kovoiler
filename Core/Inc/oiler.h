@@ -1,6 +1,6 @@
 /**
   * @file    oiler.h
-  * @brief   Chain oiling: one dose every dose_distance_m of travelled distance.
+  * @brief   Chain oiling: one pump stroke every oiler_dose_distance_m() of travelled distance.
   */
 #ifndef OILER_H
 #define OILER_H
@@ -14,7 +14,6 @@ typedef struct
   bool     speed_ok;          /* a recent speed reading is available */
   uint32_t distance_m;        /* travelled since the last dose */
   uint32_t doses;             /* doses since power-up */
-  uint32_t last_pulse_ms;     /* length of the last dose */
 } oiler_status_t;
 
 void oiler_init(void);
@@ -25,13 +24,14 @@ void oiler_poll(uint32_t now_ms);
 void oiler_get_status(oiler_status_t *status);
 
 /**
-  * Valve open time for one dose at the given temperature:
-  *   exponential curve between (temp_cold_c, pulse_cold_ms) and (temp_hot_c, pulse_hot_ms)
-  *   (follows the oil viscosity; e.g. 2000 ms at 0 C and 500 ms at 20 C give 1000 ms at 10 C),
-  *   pulse_cold_ms below temp_cold_c, pulse_hot_ms above temp_hot_c,
-  *   limited to 1..pulse_max_ms.
-  * Without a temperature reading the cold value is used (more oil rather than too little).
+  * Distance between doses. One dose is one stroke of the pump, a fixed amount of oil,
+  * so the consumption is set by the distance alone:
+  *   pump_ml_1000p [ul per stroke] * 1000 / oil_ml_1000km [ul per km] = metres
+  * e.g. 22 ml per 1000 pulses and 11 ml per 1000 km: one stroke every 2000 m.
   */
-uint32_t oiler_pulse_ms(const config_t *cfg, bool temperature_valid, int32_t celsius_x10);
+uint32_t oiler_dose_distance_m(const config_t *cfg);
+
+/** Oil pumped since power-up, doses and manual strokes together, in microlitres. */
+uint32_t oiler_oil_used_ul(const config_t *cfg);
 
 #endif /* OILER_H */

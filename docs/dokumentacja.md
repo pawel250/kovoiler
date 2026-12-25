@@ -1,15 +1,15 @@
 # Kovoiler – dokumentacja systemu
 
-Stan na 2026-12-20. Wersja edytowalna: https://claude.ai/artifact/FYXJerdxEn2KSF4wz2dmsv
+Stan na 2026-12-25 (dawkowanie pompką tłoczkową). Wersja edytowalna, jeszcze sprzed tej zmiany: https://claude.ai/artifact/FYXJerdxEn2KSF4wz2dmsv
 
 ## Przegląd systemu
 
-Kovoiler to olejarka łańcucha do Kove 800X: STM32F105 co `dose_distance_m` metrów jazdy otwiera zawór oleju na czas zależny od temperatury. Prędkość pochodzi z OBD-II przez CAN. Sterować nią można na dwa sposoby: z konsoli tekstowej na UART4 (komputer) albo z aplikacji Android przez Bluetooth (moduł BM77 na UART5).
+Kovoiler to olejarka łańcucha do Kove 800X: STM32F105 co ustalony dystans podaje jeden impuls na pompkę tłoczkową 12 V, a jeden impuls to stała porcja oleju (ok. 0,022 ml). Prędkość pochodzi z OBD-II przez CAN. Sterować nią można na dwa sposoby: z konsoli tekstowej na UART4 (komputer) albo z aplikacji Android przez Bluetooth (moduł BM77 na UART5).
 
 | Element | Sprzęt / technologia | Rola |
 | --- | --- | --- |
-| Firmware | STM32F105RB, C, HAL, 24 MHz | Odczyt prędkości, odmierzanie dystansu, sterowanie zaworem, konfiguracja w flash |
-| Zawór oleju | PB15, TIM1 one-pulse | Dawka oleju; koniec impulsu sprzętowo, nawet gdy program się zawiesi |
+| Firmware | STM32F105RB, C, HAL, 24 MHz | Odczyt prędkości, odmierzanie dystansu, sterowanie pompką, konfiguracja w flash |
+| Pompka oleju | PB15, TIM1 one-pulse, płytka z IRF9530N | 22 ml/1000 impulsów; koniec impulsu sprzętowo, nawet gdy program się zawiesi |
 | Magistrala CAN | CAN2 (PB12/PB13), 500 kbit/s | OBD-II (prędkość, inne PIDy) + ramki rozgłoszeniowe motocykla (akumulator, przebieg) |
 | Konsola serwisowa | UART4 (PC10/PC11), 1 Mbit/s 8N1 | Terminal na PC: pełna konfiguracja, diagnostyka, monitor CAN, test BM77 |
 | Bluetooth | BM77 na UART5 (PC12/PD2), 115200 (realnie 117647) | Przezroczysty SPP do telefonu; protokół `app_link` |
@@ -19,7 +19,7 @@ Olejarka działa samodzielnie. Aplikacja i konsola tylko czytają stan i zmienia
 
 ![Telefon i PC sterują olejarką przez dwa porty UART](architektura.png)
 
-Oba kanały, aplikacja przez BM77 i konsola przez USB-UART, trafiają do tego samego firmware; CAN i zawór obsługuje tylko STM32.
+Oba kanały, aplikacja przez BM77 i konsola przez USB-UART, trafiają do tego samego firmware; CAN i pompkę obsługuje tylko STM32.
 
 ## Firmware STM32: moduły
 
@@ -27,10 +27,10 @@ Firmware to jedna pętla główna w `main.c`, która co obieg woła `*_poll()` k
 
 | Moduł (`Core/Src`) | Co robi |
 | --- | --- |
-| `main.c` | Start: zawór (PB15 nisko) najpierw, zegar 24 MHz, inicjalizacja modułów, pętla główna |
-| `config.c` | 12 parametrów z zakresami i wartościami domyślnymi; get/set po nazwie; zapis w ostatniej stronie flash (magic, wersja, CRC-32); flaga „zapisane” |
-| `oiler.c` | Całkuje dystans z prędkości; przy `dose_distance_m` i prędkości ≥ `min_speed_kmh` otwiera zawór; czas impulsu z krzywej wykładniczej temperatury |
-| `valve.c` | Zawór na PB15, TIM1 kanał 3N w trybie one-pulse; liczniki otwarć i czasu |
+| `main.c` | Start: wyjście pompki (PB15 nisko) najpierw, zegar 24 MHz, inicjalizacja modułów, pętla główna |
+| `config.c` | 10 parametrów z zakresami i wartościami domyślnymi; get/set po nazwie; zapis w ostatniej stronie flash (magic, wersja, CRC-32); flaga „zapisane” |
+| `oiler.c` | Całkuje dystans z prędkości; po wyliczonym dystansie i przy prędkości ≥ `min_speed_kmh` robi jeden skok pompki; liczy zużyty olej |
+| `valve.c` | Wyjście pompki na PB15 (nazwa pliku została po zaworze), TIM1 kanał 3N w trybie one-pulse: przerwa, potem impuls; serie impulsów, licznik |
 | `obd.c` | Zapytania OBD-II usługi 01 na 0x7DF, odpowiedzi 0x7E8–0x7EF; prędkość (PID 0D) co `speed_poll_ms`; dodatkowe listy PIDów dla konsoli lub aplikacji; prędkość ma pierwszeństwo |
 | `can_bus.c` | Sterownik CAN2 500 kbit/s; tryb normalny (OBD) i tylko-nasłuch (monitor) |
 | `vehicle_data.c` | Ramki rozgłoszeniowe Kove: 0x103 napięcie akumulatora, 0x351 przebieg |
@@ -54,8 +54,9 @@ Konsola to terminal tekstowy na UART4, 1 Mbit/s 8N1 (przejściówka USB-UART, np
 | `set <nazwa> <wartość>` | Zmiana parametru (od razu, bez zapisu) |
 | `save` | Zapis parametrów we flash |
 | `defaults` | Wartości domyślne (bez zapisu) |
-| `status` | Prędkość, temperatura, akumulator, przebieg, olejarka, zawór, liczniki OBD, stan CAN |
-| `prime <ms>` | Otwarcie zaworu na ms (napełnianie przewodu), maks. `pulse_max_ms` |
+| `status` | Prędkość, temperatura, akumulator, przebieg, olejarka, pompka, zużyty olej, liczniki OBD, stan CAN |
+| `pump <liczba>` | Seria 1…250 impulsów pompki (zalewanie przewodu, kalibracja) |
+| `pump stop` | Kończy serię |
 | `sim` | Stan symulacji |
 | `sim speed <km/h\|off>` | Wymuszona prędkość (test na stole) |
 | `sim temp <C\|off>` | Wymuszona temperatura |
@@ -82,7 +83,7 @@ Konsola to terminal tekstowy na UART4, 1 Mbit/s 8N1 (przejściówka USB-UART, np
 
 Procedura szukania przycisków kierownicy: zapłon, `can learn`, potem `can watch` i naciskanie po jednym przycisku.
 
-## Protokół Bluetooth (app\_link, wersja 1)
+## Protokół Bluetooth (app\_link, wersja 2)
 
 Telefon i olejarka wymieniają linie tekstu ASCII przez klasyczny Bluetooth SPP (UUID `00001101-0000-1000-8000-00805F9B34FB`). BM77 pracuje jako przezroczysty kanał, więc protokół można testować z dowolnego terminala BT. Implementacja: `Core/Src/app_link.c` (opis w `app_link.h`), po stronie Androida `link/Protocol.kt`.
 
@@ -98,7 +99,7 @@ Telefon i olejarka wymieniają linie tekstu ASCII przez klasyczny Bluetooth SPP 
 
 | Polecenie | Odpowiedź | Uwagi |
 | --- | --- | --- |
-| `HELLO` | `HELLO kovoiler 1 <data kompilacji>` | Trzecie słowo = wersja protokołu |
+| `HELLO` | `HELLO kovoiler 2 <data kompilacji>` | Trzecie słowo = wersja protokołu |
 | `PARAMS` | `PRM <nazwa> <wartość> <min> <max> <domyślna> <jednostka>` dla każdego parametru, na końcu `END PARAMS <0\|1>` | Jednostka `-` = brak; `END PARAMS 1` = flash zgodny z RAM |
 | `SET <nazwa> <wartość>` | `OK SET <nazwa> <wartość>` / `ERR SET <nazwa> unknown parameter` / `ERR SET <nazwa> value out of range` | Działa od razu, bez zapisu |
 | `SAVE` | `OK SAVE` / `ERR SAVE flash write error` | Zapis we flash |
@@ -106,7 +107,8 @@ Telefon i olejarka wymieniają linie tekstu ASCII przez klasyczny Bluetooth SPP 
 | `STATUS` | Jedna linia `STA klucz=wartość …` | Aplikacja wysyła co 1 s |
 | `OBD <pid,pid,…> <ms>` | `OK OBD <liczba> <ms>`, potem linie `PID` | PIDy hex, maks. 16; `ms` = 0 (raz) lub 500…60000 |
 | `OBD STOP` | `OK OBD STOP` | Kończy listę uruchomioną przez aplikację |
-| `PRIME <ms>` | `OK PRIME <ms>` / `ERR PRIME …` | 1…`pulse_max_ms`; błąd, gdy zawór już otwarty |
+| `PUMP <liczba>` | `OK PUMP <liczba>` / `ERR PUMP …` | 1…250 impulsów; błąd, gdy pompka zajęta. Zastąpiło `PRIME <ms>` z wersji 1 |
+| `PUMP STOP` | `OK PUMP STOP` | Kończy serię |
 | `SIM SPEED <km/h\|OFF>` | `OK SIM <on\|off> <on\|off>` | Prędkość 0…255; odpowiedź = stan symulacji prędkości i temperatury |
 | `SIM TEMP <C\|OFF>` | jak wyżej | −40…125 °C |
 | `SIM OFF` | jak wyżej | Wyłącza obie symulacje |
@@ -114,7 +116,7 @@ Telefon i olejarka wymieniają linie tekstu ASCII przez klasyczny Bluetooth SPP 
 
 ### Linia STATUS
 
-Przykład: `STA t=12345 spd=52 spd_age=120 spd_sim=0 tmp=215 tmp_sim=0 bat=138 odo=6285 dist=420 dose=1000 run=1 doses=3 last=500 pulse=480 valve=0 pulses=3 open_ms=1500 obd_req=100 obd_resp=98 obd_to=2 can=ok saved=1`. Wartość `-` oznacza brak odczytu.
+Przykład: `STA t=12345 spd=52 spd_age=120 spd_sim=0 tmp=215 tmp_sim=0 bat=138 odo=6285 dist=420 dose=1000 run=1 doses=3 pulse=300 valve=0 pulses=103 left=0 oil=2266 obd_req=100 obd_resp=98 obd_to=2 can=ok saved=1`. Wartość `-` oznacza brak odczytu.
 
 | Klucz | Znaczenie | Jednostka |
 | --- | --- | --- |
@@ -125,9 +127,11 @@ Przykład: `STA t=12345 spd=52 spd_age=120 spd_sim=0 tmp=215 tmp_sim=0 bat=138 o
 | `odo` | Przebieg (CAN 0x351) | km |
 | `dist`, `dose` | Metry od ostatniej dawki, dystans między dawkami | m |
 | `run` | 1 = jest świeża prędkość i olejarka liczy dystans | 0/1 |
-| `doses`, `last` | Dawki od włączenia, długość ostatniej | szt., ms |
-| `pulse` | Czas dawki przy obecnej temperaturze | ms |
-| `valve`, `pulses`, `open_ms` | Zawór otwarty, liczba otwarć, łączny czas | 0/1, szt., ms |
+| `doses` | Dawki od włączenia | szt. |
+| `pulse` | Czas impulsu pompki (`pulse_ms`) | ms |
+| `valve`, `pulses` | Pompka pod napięciem, impulsy od włączenia (dawki i serie) | 0/1, szt. |
+| `left` | Impulsy pozostałe w serii `PUMP` | szt. |
+| `oil` | Olej podany od włączenia (`pulses` × `pump_ml_1000p`) | µl |
 | `obd_req`, `obd_resp`, `obd_to` | Zapytania o prędkość, odpowiedzi, braki odpowiedzi | szt. |
 | `can` | `ok`, `passive` (błędy), `off` (bus-off), `listen` (monitor CAN) | tekst |
 | `saved` | 1 = parametry we flash równe aktywnym | 0/1 |
@@ -167,7 +171,7 @@ Aplikacja (Kotlin, Jetpack Compose, Android 8+) ma trzy ekrany i jedno połącze
 | `link/CsvLogger.kt` | Zapis przejazdu: wiersz co sekundę, separator `;` |
 | `obd/ObdPids.kt` | Katalog 31 PIDów z polskimi nazwami, jednostkami i wzorami; dekoder map obsługiwanych PIDów |
 | `ui/DriveScreen.kt`, `ConfigScreen.kt`, `ServiceScreen.kt` | Ekrany |
-| `ui/Format.kt`, `Theme.kt` | Formatowanie liczb, wzór czasu impulsu (jak w firmware), kolory |
+| `ui/Format.kt`, `Theme.kt` | Formatowanie liczb, wzór dystansu między dawkami (jak w firmware), kolory |
 
 ### Przebieg połączenia
 
@@ -179,37 +183,39 @@ Aplikacja (Kotlin, Jetpack Compose, Android 8+) ma trzy ekrany i jedno połącze
 
 ### Ekrany
 
-**Jazda.** Karta „Do następnej dawki” z paskiem postępu i stanem (liczy dystans / pauza / zawór otwarty), kafelki: prędkość, akumulator (kolor ostrzegawczy poniżej 12,5 V), temperatura olejarki, impuls teraz, dawki, przebieg oraz wybrane PIDy. Szary kafelek = brak świeżej wartości, „SYM” = symulacja. Przycisk „Wybierz” otwiera listę PIDów (maks. 16, okres 0,5 / 1 / 2 / 5 s, „Sprawdź obsługiwane”). Przełącznik zapisu CSV.
+**Jazda.** Karta „Do następnej dawki” z paskiem postępu i stanem (liczy dystans / pauza / pompka pracuje), kafelki: prędkość, akumulator (kolor ostrzegawczy poniżej 12,5 V), temperatura olejarki, zużyty olej, dawki, przebieg oraz wybrane PIDy. Szary kafelek = brak świeżej wartości, „SYM” = symulacja. Przycisk „Wybierz” otwiera listę PIDów (maks. 16, okres 0,5 / 1 / 2 / 5 s, „Sprawdź obsługiwane”). Przełącznik zapisu CSV.
 
-**Konfiguracja.** Wszystkie parametry pogrupowane, z polskimi opisami i zakresami; dotknięcie otwiera edycję z walidacją. Wykres czasu impulsu od temperatury z bieżącym punktem. Baner „niezapisane”, przyciski „Zapisz w olejarce”, „Domyślne”, „Odśwież”.
+**Konfiguracja.** Wszystkie parametry pogrupowane, z polskimi opisami i zakresami; dotknięcie otwiera edycję z walidacją. Podsumowanie: co ile metrów impuls i na ile km wystarczy 100 ml oleju. Baner „niezapisane”, przyciski „Zapisz w olejarce”, „Domyślne”, „Odśwież”.
 
-**Serwis.** Otwarcie zaworu na zadany czas (z potwierdzeniem), symulacja prędkości i temperatury, diagnostyka (firmware, czas pracy, CAN, liczniki OBD, zawór), ustawienia aplikacji, lista plików CSV z udostępnianiem, terminal protokołu do ręcznych poleceń.
+**Serwis.** Seria impulsów pompki z potwierdzeniem i przyciskiem „Zatrzymaj” (zalewanie przewodu, kalibracja), symulacja prędkości i temperatury, diagnostyka (firmware, czas pracy, CAN, liczniki OBD, pompka), ustawienia aplikacji, lista plików CSV z udostępnianiem, terminal protokołu do ręcznych poleceń.
 
-Pliki CSV: `Android/data/pl.kovoiler.app/files/logs/kovoiler_RRRRMMDD_GGMMSS.csv`. Kolumny: czas, uptime, prędkość, temperatura, akumulator, przebieg, metry od dawki, dawki, ostatni impuls, impuls teraz, zawór i po jednej kolumnie na wybrany PID.
+Pliki CSV: `Android/data/pl.kovoiler.app/files/logs/kovoiler_RRRRMMDD_GGMMSS.csv`. Kolumny: czas, uptime, prędkość, temperatura, akumulator, przebieg, metry od dawki, dawki, impulsy pompki, zużyty olej w ml, pompka i po jednej kolumnie na wybrany PID.
 
 ## Parametry konfiguracji
 
-Olejarka ma 12 parametrów (`config.c`, wersja zapisu 4). Wszystkie są liczbami całkowitymi; zmienia się je `set` w konsoli, `SET` w protokole albo na ekranie Konfiguracja, a utrwala `save` / `SAVE`.
+Olejarka ma 10 parametrów (`config.c`, wersja zapisu 5; starszy zapis we flash jest pomijany i wracają wartości domyślne). Wszystkie są liczbami całkowitymi; zmienia się je `set` w konsoli, `SET` w protokole albo na ekranie Konfiguracja, a utrwala `save` / `SAVE`.
 
 | Parametr | Znaczenie | Zakres | Domyślnie |
 | --- | --- | --- | --- |
-| `dose_distance_m` | Dystans między dawkami | 100…50000 m | 1000 m |
+| `oil_ml_1000km` | Zużycie oleju na 1000 km | 1…200 ml | 22 ml |
 | `min_speed_kmh` | Poniżej tej prędkości dawka czeka | 0…100 km/h | 10 km/h |
-| `temp_cold_c` | Temperatura „zimno” | −40…50 °C | 0 °C |
-| `pulse_cold_ms` | Impuls przy zimnie | 10…10000 ms | 2000 ms |
-| `temp_hot_c` | Temperatura „ciepło” | −40…80 °C | 40 °C |
-| `pulse_hot_ms` | Impuls przy cieple | 10…10000 ms | 125 ms |
-| `pulse_max_ms` | Limit każdego otwarcia, także `prime` | 10…10000 ms | 3000 ms |
+| `pump_ml_1000p` | Wydajność pompki na 1000 impulsów (kalibracja) | 1…200 ml | 22 ml |
+| `pulse_ms` | Czas impulsu pompki | 20…3000 ms | 300 ms |
+| `pause_ms` | Przerwa przed każdym impulsem (powrót tłoczka) | 100…5000 ms | 700 ms |
 | `speed_poll_ms` | Okres zapytań o prędkość | 100…10000 ms | 1000 ms |
 | `obd_timeout_ms` | Czas oczekiwania na odpowiedź OBD | 100…10000 ms | 1000 ms |
 | `temp_period_ms` | Okres pomiaru temperatury | 500…60000 ms | 5000 ms |
 | `temp_offset_c` | Korekta wewnętrznego czujnika | −50…50 °C | 0 °C |
 | `log_level` | Komunikaty konsoli: 0 błędy, 1 info, 2 debug | 0…2 | 1 |
 
-Czas impulsu między `temp_cold_c` a `temp_hot_c` biegnie po krzywej wykładniczej (jak lepkość oleju), poza tym zakresem jest stały, zawsze ograniczony do 1…`pulse_max_ms`. Bez odczytu temperatury olejarka używa `pulse_cold_ms`:
+Jeden impuls to jeden skok tłoczka, więc ilość oleju reguluje się dystansem między impulsami, a nie czasem impulsu ani temperaturą:
 
 ```latex
-t_{imp}(T) = t_{zimno} \cdot \left(\frac{t_{cieplo}}{t_{zimno}}\right)^{\frac{T - T_{zimno}}{T_{cieplo} - T_{zimno}}}
+dystans\,[m] = \frac{pump\_ml\_1000p \cdot 1000}{oil\_ml\_1000km}
 ```
 
-Dla wartości domyślnych daje to 2000 ms przy 0 °C, 500 ms przy 20 °C i 125 ms od 40 °C wzwyż. Dawka startuje, gdy olejarka przejedzie `dose_distance_m` przy świeżej prędkości (starszej niż `speed_poll_ms` + `obd_timeout_ms` = pauza) i prędkości co najmniej `min_speed_kmh`.
+Dla wartości domyślnych daje to impuls co 1000 m, a dla 11 ml/1000 km co 2000 m. Czasy 300 i 700 ms to wartości startowe, jeszcze niezmierzone z tą pompką i olejem 10W50. `pulse_ms` musi wystarczyć na pełny skok przy zimnym oleju.
+
+Kalibracja: zalej przewód, wykonaj `pump 100` i zmierz zebrany olej. Wynik w ml × 10 wpisz jako `pump_ml_1000p`. Zrób to dla 150, 300 i 600 ms i wybierz najkrótszy czas, powyżej którego oleju już nie przybywa, z zapasem.
+
+Dawka startuje, gdy olejarka przejedzie ten dystans przy świeżej prędkości (starszej niż `speed_poll_ms` + `obd_timeout_ms` = pauza) i prędkości co najmniej `min_speed_kmh`.

@@ -8,11 +8,12 @@
   *   tmp        temperature 0.1 C   tmp_sim  1 = simulated
   *   bat        battery 0.1 V (CAN 0x103)
   *   odo        odometer km (CAN 0x351)
-  *   dist       m since the last dose   dose  m between doses (dose_distance_m)
+  *   dist       m since the last dose   dose  m between doses (oiler_dose_distance_m())
   *   run        1 = recent speed, oiler counting; 0 = paused
-  *   doses      doses since power-up    last  ms of the last dose
-  *   pulse      ms a dose would take now (at the current temperature)
-  *   valve      1 = open                pulses, open_ms  valve totals
+  *   doses      doses since power-up    pulse ms of one pump stroke (pulse_ms)
+  *   valve      1 = pump energised      pulses  strokes since power-up
+  *   left       strokes left in a PUMP series
+  *   oil        oil pumped since power-up, ul (pulses * pump_ml_1000p)
   *   obd_req, obd_resp, obd_to          speed request counters
   *   can        ok | passive | off (bus-off) | listen (CAN monitor on)
   *   saved      1 = parameters in flash equal the active ones
@@ -70,7 +71,7 @@ static void cmd_save(int argc, char *argv[]);
 static void cmd_defaults(int argc, char *argv[]);
 static void cmd_status(int argc, char *argv[]);
 static void cmd_obd(int argc, char *argv[]);
-static void cmd_prime(int argc, char *argv[]);
+static void cmd_pump(int argc, char *argv[]);
 static void cmd_sim(int argc, char *argv[]);
 
 static const app_command_t commands[] =
@@ -82,7 +83,7 @@ static const app_command_t commands[] =
   { "DEFAULTS", cmd_defaults },
   { "STATUS",   cmd_status   },
   { "OBD",      cmd_obd      },
-  { "PRIME",    cmd_prime    },
+  { "PUMP",     cmd_pump     },
   { "SIM",      cmd_sim      },
 };
 
@@ -337,14 +338,14 @@ static void cmd_status(int argc, char *argv[])
   n = add_field(buf, n, sizeof(buf), "bat", volts_valid, (long)volts_x10);
   n = add_field(buf, n, sizeof(buf), "odo", odo_valid, (long)odometer_km);
   n = add_field(buf, n, sizeof(buf), "dist", true, (long)oiler_status.distance_m);
-  n = add_field(buf, n, sizeof(buf), "dose", true, (long)cfg->dose_distance_m);
+  n = add_field(buf, n, sizeof(buf), "dose", true, (long)oiler_dose_distance_m(cfg));
   n = add_field(buf, n, sizeof(buf), "run", true, oiler_status.speed_ok ? 1L : 0L);
   n = add_field(buf, n, sizeof(buf), "doses", true, (long)oiler_status.doses);
-  n = add_field(buf, n, sizeof(buf), "last", true, (long)oiler_status.last_pulse_ms);
-  n = add_field(buf, n, sizeof(buf), "pulse", true, (long)oiler_pulse_ms(cfg, temp_valid, celsius_x10));
+  n = add_field(buf, n, sizeof(buf), "pulse", true, (long)cfg->pulse_ms);
   n = add_field(buf, n, sizeof(buf), "valve", true, valve_is_open() ? 1L : 0L);
   n = add_field(buf, n, sizeof(buf), "pulses", true, (long)valve_stats.pulses);
-  n = add_field(buf, n, sizeof(buf), "open_ms", true, (long)valve_stats.total_open_ms);
+  n = add_field(buf, n, sizeof(buf), "left", true, (long)valve_stats.series_left);
+  n = add_field(buf, n, sizeof(buf), "oil", true, (long)oiler_oil_used_ul(cfg));
   n = add_field(buf, n, sizeof(buf), "obd_req", true, (long)obd_stats.requests);
   n = add_field(buf, n, sizeof(buf), "obd_resp", true, (long)obd_stats.responses);
   n = add_field(buf, n, sizeof(buf), "obd_to", true, (long)obd_stats.timeouts);
@@ -437,27 +438,32 @@ static void obd_answer(uint8_t pid, obd_answer_t kind, const uint8_t *data, uint
   out("%s", buf);
 }
 
-static void cmd_prime(int argc, char *argv[])
+static void cmd_pump(int argc, char *argv[])
 {
-  int32_t duration_ms;
-  const int32_t max_ms = config_get()->pulse_max_ms;
+  int32_t count;
 
-  if ((argc != 2) || !parse_int(argv[1], &duration_ms))
+  if ((argc == 2) && (strcasecmp(argv[1], "STOP") == 0))
   {
-    out("ERR PRIME usage: PRIME <ms>");
+    valve_series_stop();
+    out("OK PUMP STOP");
     return;
   }
-  if ((duration_ms < 1) || (duration_ms > max_ms))
+  if ((argc != 2) || !parse_int(argv[1], &count))
   {
-    out("ERR PRIME allowed 1..%ld ms (pulse_max_ms)", (long)max_ms);
+    out("ERR PUMP usage: PUMP <count> or PUMP STOP");
     return;
   }
-  if (!valve_pulse((uint32_t)duration_ms))
+  if ((count < 1) || (count > (int32_t)VALVE_MAX_SERIES))
   {
-    out("ERR PRIME valve is already open");
+    out("ERR PUMP allowed 1..%u strokes", (unsigned int)VALVE_MAX_SERIES);
     return;
   }
-  out("OK PRIME %ld", (long)duration_ms);
+  if (!valve_series_start((uint32_t)count))
+  {
+    out("ERR PUMP busy");
+    return;
+  }
+  out("OK PUMP %ld", (long)count);
 }
 
 static void cmd_sim(int argc, char *argv[])

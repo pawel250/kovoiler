@@ -26,15 +26,12 @@ typedef struct
 
   /* Oiling */
   int32_t min_speed_kmh;      /* no oiling below this speed */
-  int32_t dose_distance_m;    /* distance between doses */
+  int32_t oil_ml_1000km;      /* oil consumption: ml per 1000 km */
 
-  /* Valve open time per dose, from two points (temperature, time):
-     linear between them, pulse_cold_ms below temp_cold_c, pulse_hot_ms above temp_hot_c */
-  int32_t temp_cold_c;
-  int32_t pulse_cold_ms;
-  int32_t temp_hot_c;
-  int32_t pulse_hot_ms;
-  int32_t pulse_max_ms;       /* safety limit for any valve pulse (also "prime") */
+  /* Piston pump: one electrical pulse = one stroke = a fixed amount of oil */
+  int32_t pump_ml_1000p;      /* pump output: ml per 1000 pulses (= ul per pulse), calibrate by measuring */
+  int32_t pulse_ms;           /* pump energised: long enough for a full stroke of cold oil */
+  int32_t pause_ms;           /* pump off before every pulse: piston returns and refills */
 
   /* Temperature measurement */
   int32_t temp_period_ms;     /* measurement period */
